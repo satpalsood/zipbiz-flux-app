@@ -141,7 +141,7 @@ class _ZipBizVendorDashboardScreenState
     }
   }
 
-  Future<void> _updateJobRequest(int bookingId, String action, {String? otp, int? orderId}) async {
+  Future<void> _updateJobRequest(int bookingId, String action, {String? otp, int? orderId, String? reason, bool? paymentConfirmed, String collectionMethod = 'cash'}) async {
     final user = Provider.of<UserModel>(context, listen: false).user;
     if (user == null) return;
 
@@ -152,6 +152,9 @@ class _ZipBizVendorDashboardScreenState
         orderId: orderId,
         action: action,
         otp: otp,
+        reason: reason,
+        paymentConfirmed: paymentConfirmed,
+        collectionMethod: collectionMethod,
       );
       final displayId = (orderId != null && orderId > 0) ? orderId : bookingId;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -168,6 +171,58 @@ class _ZipBizVendorDashboardScreenState
         SnackBar(content: Text('Action failed: $e'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  void _showRejectReasonDialog(int bookingId, {int? orderId}) {
+    final reasons = [
+      'Schedule conflict / Busy',
+      'Location too far',
+      'Insufficient equipment / staff',
+      'Price mismatch',
+      'Other',
+    ];
+    String? selectedReason;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Reject Job Request'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Please select a reason for rejecting this request:', style: TextStyle(fontSize: 13)),
+                const SizedBox(height: 8),
+                ...reasons.map((r) => RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(r, style: const TextStyle(fontSize: 13)),
+                      value: r,
+                      groupValue: selectedReason,
+                      onChanged: (val) => setDialogState(() => selectedReason = val),
+                    )),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+              onPressed: selectedReason == null
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      _updateJobRequest(bookingId, 'reject', orderId: orderId, reason: selectedReason);
+                    },
+              child: const Text('Confirm Reject', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _openWebDashboard(dynamic user) {
@@ -1271,7 +1326,7 @@ class _ZipBizVendorDashboardScreenState
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         alignment: Alignment.center,
                       ),
-                      onPressed: () => _updateJobRequest(id, 'reject', orderId: orderId),
+                      onPressed: () => _showRejectReasonDialog(id, orderId: orderId),
                       child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
@@ -1693,7 +1748,14 @@ class _ZipBizVendorDashboardScreenState
               Navigator.pop(pCtx);
               _serviceStartTimes.remove(jobId);
               _elapsedDurations.remove(jobId);
-              await _updateJobRequest(jobId, 'complete', otp: otp, orderId: orderId);
+              await _updateJobRequest(
+                jobId,
+                'complete',
+                otp: otp,
+                orderId: orderId,
+                paymentConfirmed: !isOnline,
+                collectionMethod: 'cash',
+              );
             },
             child: Text(
               isOnline ? 'Confirm & Close Job' : 'Confirm Cash Collected (₹$price)',

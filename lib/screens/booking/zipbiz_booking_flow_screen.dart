@@ -47,10 +47,16 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   final TextEditingController _landmarkController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
+  final TextEditingController _couponController = TextEditingController();
 
   Razorpay? _razorpay;
   int? _pendingBookingId;
   List<Map<String, dynamic>> _availableSlots = [];
+  List<Map<String, dynamic>> _savedAddresses = [];
+  String? _selectedSavedAddressId;
+  bool _saveNewAddress = true;
+  String? _appliedCouponCode;
+  double _couponDiscount = 0.0;
 
   int get _slotInterval {
     try {
@@ -65,7 +71,10 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
   List<String> get _computedSlots {
     if (_availableSlots.isNotEmpty) {
-      return _availableSlots.map((s) => s['time']?.toString() ?? '').where((s) => s.isNotEmpty).toList();
+      return _availableSlots
+          .map((s) => (s['label'] ?? s['time'])?.toString() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
     }
 
     // Try parsing vendor's configured slots from listing metadata or listingSlots
@@ -139,9 +148,12 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   bool _isSlotAvailable(String slot) {
     if (_availableSlots.isEmpty) return true;
     final match = _availableSlots.firstWhere(
-      (s) => s['time'] == slot,
-      orElse: () => {'available': true},
+      (s) => (s['label'] ?? s['time']) == slot,
+      orElse: () => {'available': true, 'is_full': false},
     );
+    if (match.containsKey('is_full')) {
+      return match['is_full'] != true;
+    }
     return match['available'] == true;
   }
 
@@ -185,12 +197,27 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     });
   }
 
-  void _prefillUser() {
+  void _prefillUser() async {
     final user = Provider.of<UserModel>(context, listen: false).user;
     if (user != null) {
       _phoneController.text = user.phoneNumber ?? user.billing?.phone ?? '';
       _houseController.text = user.billing?.address1 ?? '';
       _streetController.text = user.billing?.city ?? 'Mohali';
+      try {
+        final addrs = await ZipBizApiService().getSavedAddresses(user);
+        if (mounted && addrs.isNotEmpty) {
+          setState(() {
+            _savedAddresses = addrs;
+            final first = addrs.first;
+            _selectedSavedAddressId = (first['id'] ?? '0').toString();
+            _houseController.text = first['address_line']?.toString() ?? _houseController.text;
+            if ((first['city'] ?? '').toString().isNotEmpty) {
+              _streetController.text = first['city'].toString();
+            }
+            _saveNewAddress = false;
+          });
+        }
+      } catch (_) {}
     }
   }
 
@@ -209,6 +236,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     _landmarkController.dispose();
     _phoneController.dispose();
     _notesController.dispose();
+    _couponController.dispose();
     super.dispose();
   }
 
@@ -275,13 +303,14 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
       final addressMap = {
         'house': _houseController.text.trim(),
-        'street': _streetController.text.trim(),
+        'street': _houseController.text.trim(),
+        'area': _streetController.text.trim(),
         'landmark': _landmarkController.text.trim(),
         'phone': _phoneController.text.trim(),
         'city': 'Mohali / Chandigarh',
       };
 
-      // 1. Create booking on WordPress/Listeo backend
+      // 1. Create booking on Laravel /api/v1 backend
       final bookingResult = await ZipBizApiService().createBooking(
         user: user,
         listingId: listingId,
@@ -291,6 +320,9 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
         address: addressMap,
         notes: _notesController.text.trim(),
         paymentMethod: _paymentMethod,
+        paymentMode: _paymentMethod == 'razorpay' ? 'full_payment' : 'pay_after_service',
+        couponCode: _appliedCouponCode,
+        saveNewAddress: _saveNewAddress && (_selectedSavedAddressId == null || _selectedSavedAddressId == '__new__'),
       );
 
       final bookingId = bookingResult['booking_id'] as int? ?? 0;
@@ -665,6 +697,62 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                     child: ZipBizCard(
                       child: Column(
                         children: [
+                          if (_savedAddresses.isNotEmpty) ...[
+                            DropdownButtonFormField<String>(
+                              value: _selectedSavedAddressId,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                labelText: 'Saved Addresses',
+                                labelStyle: const TextStyle(fontSize: 13),
+                                filled: true,
+                                fillColor: const Color(0xFFF9FAFB),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                                ),
+                              ),
+                              items: [
+                                ..._savedAddresses.map((addr) {
+                                  final idStr = (addr['id'] ?? '0').toString();
+                                  final label = (addr['label'] ?? '').toString();
+                                  final line = (addr['address_line'] ?? '').toString();
+                                  final city = (addr['city'] ?? '').toString();
+                                  final display = '${label.isNotEmpty ? '$label: ' : ''}$line${city.isNotEmpty ? ' ($city)' : ''}';
+                                  return DropdownMenuItem<String>(
+                                    value: idStr,
+                                    child: Text(display, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                                  );
+                                }),
+                                const DropdownMenuItem<String>(
+                                  value: '__new__',
+                                  child: Text('+ Add a new address', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFFFF6B00))),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                setState(() {
+                                  _selectedSavedAddressId = val;
+                                  if (val == '__new__') {
+                                    _houseController.clear();
+                                    _saveNewAddress = true;
+                                  } else {
+                                    final match = _savedAddresses.firstWhere(
+                                      (a) => (a['id'] ?? '0').toString() == val,
+                                      orElse: () => <String, dynamic>{},
+                                    );
+                                    if (match.isNotEmpty) {
+                                      _houseController.text = (match['address_line'] ?? '').toString();
+                                      if ((match['city'] ?? '').toString().isNotEmpty) {
+                                        _streetController.text = match['city'].toString();
+                                      }
+                                    }
+                                    _saveNewAddress = false;
+                                  }
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           TextField(
                             controller: _houseController,
                             minLines: 1,

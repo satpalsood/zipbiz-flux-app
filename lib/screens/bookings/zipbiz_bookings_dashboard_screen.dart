@@ -867,40 +867,81 @@ class _ZipBizBookingsDashboardScreenState
       }
     }
 
+    final reasons = [
+      'Change of plans',
+      'Found another provider',
+      'Booked wrong date or time',
+      'Pricing issue',
+      'Other',
+    ];
+    String? selectedReason;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Cancel Appointment?'),
-        content: Text('Are you sure you want to cancel booking ${_formatBookingId(booking)}? Cancellation is allowed up to 1 hour before scheduled time.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep Booking')),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final user = Provider.of<UserModel>(context, listen: false).user;
-              final bId = booking.id ?? booking.orderId;
-              if (user != null && bId != null) {
-                try {
-                  await ZipBizApiService().cancelBooking(int.tryParse(bId) ?? 0, user);
-                  _loadBookings();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Booking cancelled successfully'), backgroundColor: Colors.orange),
-                    );
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('$e'), backgroundColor: Colors.red),
-                    );
-                  }
-                }
-              }
-            },
-            child: const Text('Confirm Cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Cancel Appointment?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Please select a reason for cancelling booking ${_formatBookingId(booking)} (allowed within 1 hour of booking):',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                ...reasons.map((r) => RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(r, style: const TextStyle(fontSize: 13)),
+                      value: r,
+                      groupValue: selectedReason,
+                      onChanged: (val) => setDialogState(() => selectedReason = val),
+                    )),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep Booking')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: selectedReason == null
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      final user = Provider.of<UserModel>(context, listen: false).user;
+                      final bId = booking.id ?? booking.orderId;
+                      if (user != null && bId != null) {
+                        try {
+                          await ZipBizApiService().cancelBooking(
+                            int.tryParse(bId) ?? 0,
+                            user,
+                            reason: selectedReason!,
+                          );
+                          _loadBookings();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Booking cancelled successfully'), backgroundColor: Colors.orange),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('$e'), backgroundColor: Colors.red),
+                            );
+                          }
+                        }
+                      }
+                    },
+              child: const Text('Confirm Cancellation', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
       ),
     );
   }

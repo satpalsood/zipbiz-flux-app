@@ -9,7 +9,7 @@ class ZipBizApiService {
   factory ZipBizApiService() => _instance;
   ZipBizApiService._internal();
 
-  String get _baseUrl => '${ServerConfig().url}/wp-json/zipbiz/v1';
+  String get _baseUrl => '${ServerConfig().url}/api/v1';
 
   Map<String, String> _getHeaders(User? user) {
     final headers = {
@@ -17,6 +17,7 @@ class ZipBizApiService {
       'Accept': 'application/json',
     };
     if (user != null && (user.cookie?.isNotEmpty ?? false)) {
+      headers['Authorization'] = 'Bearer ${user.cookie}';
       headers['User-Cookie'] = user.cookie!;
     }
     if (user != null && user.id != null) {
@@ -25,7 +26,82 @@ class ZipBizApiService {
     return headers;
   }
 
-  /// Create booking with server-side pricing and race-condition validation
+  /// Fetch listing details (with date-aware slots, mandatory fees, FAQs, allow_inquiry_form)
+  Future<Map<String, dynamic>> getListingDetail(dynamic idOrSlug, {String? date}) async {
+    final dateQuery = (date != null && date.isNotEmpty) ? '?date=$date' : '';
+    final url = Uri.parse('$_baseUrl/listings/$idOrSlug$dateQuery');
+    final response = await http.get(url, headers: {'Accept': 'application/json'});
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data['success'] == true) {
+      return Map<String, dynamic>.from(data['data'] ?? {});
+    }
+    throw Exception(data['message'] ?? 'Failed to load listing details');
+  }
+
+  /// Validate a coupon code for a listing and subtotal
+  Future<Map<String, dynamic>> validateCoupon({
+    required String code,
+    required int listingId,
+    required double subtotal,
+  }) async {
+    final url = Uri.parse('$_baseUrl/coupons/validate');
+    final response = await http.post(
+      url,
+      headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      body: jsonEncode({
+        'code': code,
+        'listing_id': listingId,
+        'subtotal': subtotal,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data['success'] == true) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw Exception(data['message'] ?? 'Invalid coupon code');
+  }
+
+  /// Get saved customer addresses
+  Future<List<Map<String, dynamic>>> getSavedAddresses(User user) async {
+    final url = Uri.parse('$_baseUrl/addresses');
+    final response = await http.get(url, headers: _getHeaders(user));
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200 && data['success'] == true) {
+      final list = data['data'] as List? ?? [];
+      return list.map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    return [];
+  }
+
+  /// Save a new customer address
+  Future<Map<String, dynamic>> saveAddress({
+    required User user,
+    required String addressLine,
+    String? label,
+    String? city,
+    String? phone,
+    bool isDefault = false,
+  }) async {
+    final url = Uri.parse('$_baseUrl/addresses');
+    final response = await http.post(
+      url,
+      headers: _getHeaders(user),
+      body: jsonEncode({
+        'label': label,
+        'address_line': addressLine,
+        'city': city,
+        'phone': phone,
+        'is_default': isDefault,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode >= 200 && response.statusCode < 300 && data['success'] == true) {
+      return Map<String, dynamic>.from(data['data'] ?? {});
+    }
+    throw Exception(data['message'] ?? 'Failed to save address');
+  }
+
+  /// Create booking with server-side pricing, fees, coupons, and slot capacity validation
   Future<Map<String, dynamic>> createBooking({
     required User user,
     required int listingId,
@@ -35,18 +111,39 @@ class ZipBizApiService {
     required Map<String, dynamic> address,
     String notes = '',
     String paymentMethod = 'cod',
+    String paymentMode = 'pay_after_service',
+    String? couponCode,
+    bool saveNewAddress = false,
+    String? newAddressLabel,
   }) async {
-    final url = Uri.parse('$_baseUrl/booking/create');
+    final url = Uri.parse('$_baseUrl/bookings');
+    final selectedServices = services.map((s) {
+      if (s is Map) {
+        return {
+          'id': s['id'],
+          'quantity': s['quantity'] ?? s['qty'] ?? 1,
+        };
+      }
+      return {'id': s, 'quantity': 1};
+    }).toList();
+
     final body = jsonEncode({
       'listing_id': listingId,
-      'date': date,
-      'time_slot': timeSlot,
-      'services': services,
-      'address': address,
+      'booking_date': date,
+      'start_time': timeSlot,
+      'selected_services': selectedServices,
+      'customer_name': address['name'] ?? user.name ?? 'Customer',
+      'customer_email': address['email'] ?? user.email ?? '',
+      'customer_phone': address['phone'] ?? user.phoneNumber ?? '',
+      'customer_area': address['area'] ?? address['friendly_address'] ?? '',
+      'customer_address': address['street'] ?? address['address_line'] ?? address['address'] ?? '',
+      'customer_city': address['city'] ?? '',
       'notes': notes,
       'payment_method': paymentMethod,
-      'user_id': user.id,
-      'cookie': user.cookie,
+      'payment_mode': paymentMode,
+      if (couponCode != null && couponCode.isNotEmpty) 'coupon_code': couponCode,
+      'save_new_address': saveNewAddress,
+      if (newAddressLabel != null && newAddressLabel.isNotEmpty) 'new_address_label': newAddressLabel,
     });
 
     final response = await http.post(url, headers: _getHeaders(user), body: body);
@@ -61,7 +158,7 @@ class ZipBizApiService {
 
   /// Get single booking details
   Future<Map<String, dynamic>> getBookingDetail(int bookingId, User user) async {
-    final url = Uri.parse('$_baseUrl/booking/$bookingId?user_id=${user.id ?? 0}&cookie=${Uri.encodeComponent(user.cookie ?? "")}');
+    final url = Uri.parse('$_baseUrl/bookings/$bookingId');
     final response = await http.get(url, headers: _getHeaders(user));
     final data = jsonDecode(response.body);
 
@@ -74,25 +171,22 @@ class ZipBizApiService {
 
   /// Get slot availability for a listing on a specific date
   Future<List<Map<String, dynamic>>> getSlotAvailability(int listingId, String date, {int? interval}) async {
-    var endpoint = '$_baseUrl/booking/availability?listing_id=$listingId&date=$date';
-    if (interval != null && interval > 0) {
-      endpoint += '&interval=$interval';
-    }
-    final url = Uri.parse(endpoint);
+    final url = Uri.parse('$_baseUrl/listings/$listingId/slots?date=$date');
     final response = await http.get(url, headers: {'Accept': 'application/json'});
     final data = jsonDecode(response.body);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      final slots = data['data']?['slots'] as List? ?? [];
+      final raw = data['data'];
+      final slots = raw is List ? raw : (raw?['slots'] as List? ?? []);
       return slots.map((s) => Map<String, dynamic>.from(s)).toList();
     }
     return [];
   }
 
-  /// Cancel customer booking
-  Future<bool> cancelBooking(int bookingId, User user) async {
-    final url = Uri.parse('$_baseUrl/booking/$bookingId/cancel');
-    final body = jsonEncode({'user_id': user.id, 'cookie': user.cookie});
+  /// Cancel customer booking (requires reason within 1 hour of booking time)
+  Future<bool> cancelBooking(int bookingId, User user, {String reason = 'Cancelled by customer'}) async {
+    final url = Uri.parse('$_baseUrl/bookings/$bookingId/cancel');
+    final body = jsonEncode({'reason': reason});
     final response = await http.post(url, headers: _getHeaders(user), body: body);
     final data = jsonDecode(response.body);
     if (response.statusCode == 200 && data['success'] == true) {
@@ -187,7 +281,11 @@ class ZipBizApiService {
     final data = jsonDecode(response.body);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      return data['data'] ?? {'items': [], 'total': 0};
+      final raw = data['data'];
+      if (raw is List) {
+        return {'items': raw, 'total': raw.length};
+      }
+      return raw ?? {'items': [], 'total': 0};
     } else {
       throw Exception(data['message'] ?? 'Failed to load vendor bookings');
     }
@@ -201,6 +299,8 @@ class ZipBizApiService {
     required String action, // 'accept', 'reject', 'start', 'complete'
     String? otp,
     bool? paymentConfirmed,
+    String? reason,
+    String collectionMethod = 'cash',
   }) async {
     final effectiveId = bookingId > 0 ? bookingId : (orderId ?? 0);
     final url = Uri.parse('$_baseUrl/vendor/bookings/$effectiveId/$action');
@@ -211,8 +311,13 @@ class ZipBizApiService {
     if (otp != null && otp.isNotEmpty) {
       bodyMap['otp'] = otp;
     }
+    if (reason != null && reason.isNotEmpty) {
+      bodyMap['reason'] = reason;
+    }
     if (paymentConfirmed != null) {
       bodyMap['payment_confirmed'] = paymentConfirmed;
+      bodyMap['confirm_collection'] = paymentConfirmed;
+      bodyMap['payment_method'] = collectionMethod;
     }
     final body = bodyMap.isNotEmpty ? jsonEncode(bodyMap) : null;
     final response = await http.post(url, headers: _getHeaders(user), body: body);
@@ -229,6 +334,31 @@ class ZipBizApiService {
     } else {
       throw Exception(data?['message'] ?? 'Failed to update booking status (HTTP ${response.statusCode})');
     }
+  }
+
+  /// Vendor: Complete booking with doorstep cash/UPI collection check
+  Future<Map<String, dynamic>> completeVendorBooking({
+    required User user,
+    required int bookingId,
+    required String otp,
+    bool confirmCollection = false,
+    String paymentMethod = 'cash',
+  }) async {
+    final url = Uri.parse('$_baseUrl/vendor/bookings/$bookingId/complete');
+    final response = await http.post(
+      url,
+      headers: _getHeaders(user),
+      body: jsonEncode({
+        'otp': otp,
+        'confirm_collection': confirmCollection,
+        'payment_method': paymentMethod,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if ((response.statusCode == 200 || response.statusCode == 201) && data['success'] == true) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw Exception(data['message'] ?? 'Failed to complete booking');
   }
 
   /// Vendor: Get earnings report
@@ -355,16 +485,16 @@ class ZipBizApiService {
     required String method,
     required Map<String, dynamic> details,
   }) async {
-    final url = Uri.parse('$_baseUrl/vendor/wallet/withdraw');
+    final url = Uri.parse('$_baseUrl/vendor/withdrawals');
     final body = jsonEncode({
       'amount': amount,
-      'method': method,
-      'details': details,
+      'payout_method': method,
+      'payout_details': jsonEncode(details),
     });
     final response = await http.post(url, headers: _getHeaders(user), body: body);
     final data = jsonDecode(response.body);
 
-    if (response.statusCode == 200 && data['success'] == true) {
+    if ((response.statusCode == 200 || response.statusCode == 201) && data['success'] == true) {
       return (data['data'] as Map<String, dynamic>?) ?? {};
     } else {
       throw Exception(data['message'] ?? 'Failed to submit withdrawal request');

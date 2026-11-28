@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../common/constants.dart';
+import '../../models/entities/category.dart';
+import '../../models/entities/menu_price.dart';
+import '../../models/entities/product.dart';
 import '../../models/entities/user.dart';
 import '../../services/service_config.dart';
 
@@ -24,6 +27,269 @@ class ZipBizApiService {
       headers['X-User-ID'] = user.id.toString();
     }
     return headers;
+  }
+
+  /// Map Laravel listing JSON to FluxStore Product
+  Product mapLaravelListingToProduct(Map<String, dynamic> item) {
+    final idStr = (item['id'] ?? '').toString();
+    final title = (item['title'] ?? item['name'] ?? '').toString();
+    final slug = (item['slug'] ?? '').toString();
+    final desc = (item['description'] ?? item['tagline'] ?? '').toString();
+
+    String img = (item['featured_image_url'] ?? item['featured_image'] ?? '').toString();
+    if (img.isNotEmpty && !img.startsWith('http')) {
+      img = '${ServerConfig().url}/$img'.replaceAll('//storage', '/storage');
+    }
+
+    final gallery = <String>[];
+    if (item['gallery'] is List) {
+      for (final g in item['gallery']) {
+        var gs = g.toString();
+        if (gs.isNotEmpty && !gs.startsWith('http')) {
+          gs = '${ServerConfig().url}/$gs'.replaceAll('//storage', '/storage');
+        }
+        if (gs.isNotEmpty) gallery.add(gs);
+      }
+    }
+    if (img.isNotEmpty && !gallery.contains(img)) {
+      gallery.insert(0, img);
+    }
+
+    final catMap = item['category'];
+    final cats = <Category>[];
+    String catName = '';
+    if (catMap is Map) {
+      catName = (catMap['name'] ?? '').toString();
+      cats.add(Category(
+        id: (catMap['id'] ?? '').toString(),
+        name: catName,
+        slug: (catMap['slug'] ?? '').toString(),
+      ));
+    }
+
+    final rawServices = (item['services'] ?? item['service_items'] ?? []) as List? ?? [];
+    final Map<String, List<Map<String, dynamic>>> groupedServices = {};
+    double minServicePrice = 0.0;
+    for (final s in rawServices) {
+      if (s is Map) {
+        final sPrice = double.tryParse((s['price'] ?? '0').toString()) ?? 0.0;
+        if (sPrice > 0 && (minServicePrice == 0.0 || sPrice < minServicePrice)) {
+          minServicePrice = sPrice;
+        }
+        final group = (s['category_name'] ?? 'Services').toString().trim();
+        final key = group.isEmpty ? 'Services' : group;
+        groupedServices.putIfAbsent(key, () => []).add({
+          'id': s['id'],
+          'name': s['name'] ?? s['title'] ?? 'Service',
+          'price': sPrice.toString(),
+          'description': s['description'] ?? '',
+          'bookable': 'on',
+          'image': s['image'] ?? '',
+          'thumb': s['image'] ?? '',
+          'allow_quantity': s['allow_quantity'] == true || s['allow_quantity'] == 1,
+          'price_type': s['price_type'] ?? 'one_time',
+        });
+      }
+    }
+
+    final listingMenus = groupedServices.entries.map((e) {
+      return ListingMenu.fromJson({
+        'menu_title': e.key,
+        'menu_elements': e.value,
+      });
+    }).toList();
+
+    final minBookingVal = double.tryParse((item['min_booking_value'] ?? '0').toString()) ?? 0.0;
+    final displayPrice = minServicePrice > 0
+        ? minServicePrice.toStringAsFixed(0)
+        : (minBookingVal > 0 ? minBookingVal.toStringAsFixed(0) : '0');
+
+    final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
+    final metaData = <Map<String, dynamic>>[
+      {'key': '_friendly_address', 'value': friendlyAddr},
+      {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
+      {'key': '_min_booking_value', 'value': minBookingVal.toString()},
+      if (item['mandatory_fees'] != null)
+        {'key': '_mandatory_fees', 'value': jsonEncode(item['mandatory_fees'])},
+      if (item['show_faqs'] == true && item['faqs'] != null)
+        {'key': '_faq', 'value': jsonEncode(item['faqs'])},
+      if (item['allow_inquiry_form'] != null)
+        {'key': '_allow_inquiry_form', 'value': item['allow_inquiry_form'] == true ? '1' : '0'},
+      if (item['services'] != null || item['service_items'] != null)
+        {'key': '_laravel_services', 'value': jsonEncode(rawServices)},
+    ];
+
+    final p = Product.empty(idStr);
+    p.listingType = true;
+    p.name = title;
+    p.description = desc;
+    p.permalink = '${ServerConfig().url}/listings/${slug.isNotEmpty ? slug : idStr}';
+    p.imageFeature = img;
+    p.images = gallery;
+    p.price = displayPrice;
+    p.regularPrice = displayPrice;
+    p.averageRating = double.tryParse((item['average_rating'] ?? '4.8').toString()) ?? 4.8;
+    p.ratingCount = int.tryParse((item['reviews_count'] ?? '0').toString()) ?? 0;
+    p.categoryName = catName;
+    p.categories = cats;
+    if (cats.isNotEmpty) {
+      p.categoryId = cats.first.id;
+    }
+    p.location = friendlyAddr;
+    p.listingMenu = listingMenus;
+    p.metaData = metaData;
+    return p;
+  }
+
+  /// Fetch active listings from Laravel /api/v1/listings
+  Future<List<Product>> fetchListings({
+    String? search,
+    String? category,
+    String? location,
+    bool? featured,
+    int page = 1,
+    int perPage = 20,
+  }) async {
+    final params = <String, String>{
+      'page': page.toString(),
+      'per_page': perPage.toString(),
+    };
+    if (search != null && search.trim().isNotEmpty) {
+      params['search'] = search.trim();
+    }
+    if (category != null && category.trim().isNotEmpty) {
+      params['category'] = category.trim();
+    }
+    if (location != null && location.trim().isNotEmpty) {
+      params['location'] = location.trim();
+    }
+    if (featured == true) {
+      params['featured'] = '1';
+    }
+
+    final uri = Uri.parse('$_baseUrl/listings').replace(queryParameters: params);
+    final response = await http.get(uri, headers: {'Accept': 'application/json'});
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      final list = decoded is Map ? (decoded['data'] as List? ?? []) : [];
+      return list
+          .whereType<Map>()
+          .map((e) => mapLaravelListingToProduct(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return [];
+  }
+
+  /// Fetch categories from Laravel /api/v1/categories
+  Future<List<Category>> fetchCategories() async {
+    final uri = Uri.parse('$_baseUrl/categories');
+    final response = await http.get(uri, headers: {'Accept': 'application/json'});
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      final list = decoded is Map ? (decoded['data'] as List? ?? []) : [];
+      return list.whereType<Map>().map((c) {
+        return Category(
+          id: (c['id'] ?? '').toString(),
+          name: (c['name'] ?? '').toString(),
+          slug: (c['slug'] ?? '').toString(),
+          totalProduct: int.tryParse((c['listings_count'] ?? '0').toString()) ?? 0,
+          image: (c['image'] ?? '').toString(),
+        );
+      }).toList();
+    }
+    return [];
+  }
+
+  User _mapLaravelUser(Map<String, dynamic> u, String token) {
+    final role = (u['role'] ?? 'customer').toString().toLowerCase();
+    final fullName = (u['name'] ?? 'User').toString();
+    final parts = fullName.split(' ');
+    return User(
+      id: (u['id'] ?? '').toString(),
+      name: fullName,
+      firstName: parts.isNotEmpty ? parts.first : fullName,
+      lastName: parts.length > 1 ? parts.sublist(1).join(' ') : '',
+      username: (u['username'] ?? u['email'] ?? '').toString(),
+      email: (u['email'] ?? '').toString(),
+      phoneNumber: (u['phone'] ?? '').toString(),
+      cookie: token,
+      role: role,
+      isVender: role == 'vendor' || role == 'admin' || role == 'owner',
+      picture: (u['avatar'] ?? '').toString(),
+    );
+  }
+
+  /// Login via Laravel /api/v1/auth/login
+  Future<User?> loginUser({required String username, required String password}) async {
+    final url = Uri.parse('$_baseUrl/auth/login');
+    final response = await http.post(
+      url,
+      headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      body: jsonEncode({
+        'email': username.trim(),
+        'login': username.trim(),
+        'password': password,
+      }),
+    );
+    final decoded = jsonDecode(response.body);
+    if (response.statusCode == 200 && decoded['success'] == true) {
+      final data = decoded['data'] ?? decoded;
+      final token = (data['token'] ?? decoded['token'] ?? '').toString();
+      final userMap = Map<String, dynamic>.from(data['user'] ?? data);
+      return _mapLaravelUser(userMap, token);
+    }
+    throw Exception(decoded['message'] ?? 'Invalid email or password');
+  }
+
+  /// Register via Laravel /api/v1/auth/register
+  Future<User?> registerUser({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+    bool isVendor = false,
+  }) async {
+    final url = Uri.parse('$_baseUrl/auth/register');
+    final response = await http.post(
+      url,
+      headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+      body: jsonEncode({
+        'name': name.trim(),
+        'email': email.trim(),
+        'password': password,
+        'password_confirmation': password,
+        if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+        'role': isVendor ? 'vendor' : 'customer',
+      }),
+    );
+    final decoded = jsonDecode(response.body);
+    if ((response.statusCode == 200 || response.statusCode == 201) && decoded['success'] == true) {
+      final data = decoded['data'] ?? decoded;
+      final token = (data['token'] ?? decoded['token'] ?? '').toString();
+      final userMap = Map<String, dynamic>.from(data['user'] ?? data);
+      return _mapLaravelUser(userMap, token);
+    }
+    throw Exception(decoded['message'] ?? 'Registration failed');
+  }
+
+  /// Fetch current user profile by Sanctum Bearer token
+  Future<User?> getUserByToken(String token) async {
+    final url = Uri.parse('$_baseUrl/auth/profile');
+    final response = await http.get(
+      url,
+      headers: {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    );
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      if (decoded['success'] == true) {
+        final userMap = Map<String, dynamic>.from(decoded['data'] ?? {});
+        return _mapLaravelUser(userMap, token);
+      }
+    }
+    return null;
   }
 
   /// Fetch listing details (with date-aware slots, mandatory fees, FAQs, allow_inquiry_form)

@@ -10,6 +10,7 @@ import 'package:quiver/strings.dart';
 import '../../../common/config.dart';
 import '../../../common/constants.dart';
 import '../../../common/tools.dart';
+import '../../../core/api/zipbiz_api_service.dart';
 import '../../../models/entities/prediction.dart';
 import '../../../models/index.dart';
 import '../../../services/base_services.dart';
@@ -80,40 +81,34 @@ class ListingService extends WooCommerceService {
           isDelivery: isDelivery);
     }
     try {
-      var niceName = '${firstName!} ${lastName!}';
-      var data = <String, dynamic>{
-        'user_email': email ?? username,
-        'user_login': username ?? email,
-        'username': username ?? email,
-        'user_pass': password,
-        'email': email ?? username,
-        'user_nicename': niceName,
-        'display_name': niceName,
-        'first_name': firstName,
-        'last_name': lastName,
-        'phone': phoneNumber,
-      };
-      if (ServerConfig().isListeoType) {
-        data['role'] = isVendor ? 'owner' : 'guest';
-        data['is_vendor'] = isVendor;
+      var niceName = '${firstName ?? ''} ${lastName ?? ''}'.trim();
+      if (niceName.isEmpty) {
+        niceName = username ?? email ?? 'User';
       }
-
-      final response = await httpPost(
-          '$domain/wp-json/api/flutter_user/sign_up/?insecure=cool&'.toUri()!,
-          body: convert.jsonEncode(data),
-          headers: {'Content-Type': 'application/json'});
-      var body = convert.jsonDecode(response.body);
-      if (response.statusCode == 200 && body['message'] == null) {
-        var cookie = body['cookie'];
-        return await getUserInfo(cookie);
-      } else {
-        var message = body['message'];
-        throw Exception(message ?? 'Can not create the user.');
-      }
+      return await ZipBizApiService().registerUser(
+        name: niceName,
+        email: email ?? username ?? '',
+        password: password ?? '',
+        phone: phoneNumber,
+        isVendor: isVendor,
+      );
     } catch (err) {
-      //This error exception is about your Rest API is not config correctly so that not return the correct JSON format, please double check the document from this link https://support.inspireui.com/help-center/
       rethrow;
     }
+  }
+
+  @override
+  Future<User?> login({username, password}) async {
+    return await ZipBizApiService().loginUser(
+      username: (username ?? '').toString(),
+      password: (password ?? '').toString(),
+    );
+  }
+
+  @override
+  Future<User?> getUserInfo(cookie) async {
+    if (cookie == null || cookie.toString().isEmpty) return null;
+    return await ZipBizApiService().getUserByToken(cookie.toString());
   }
 
   @override
@@ -160,47 +155,14 @@ class ListingService extends WooCommerceService {
       );
     }
 
-    var list = <Product>[];
-
-    var endPoint =
-        '$domain/wp-json/wp/v2/${DataMapping().kProductPath}?_embed=true&per_page=$apiPageSize&page=$page';
-
-    if ((lang?.isNotEmpty ?? false) && kAdvanceConfig.isMultiLanguages) {
-      endPoint += '&lang=$lang';
-    }
-    if (listingLocation != null) {
-      endPoint += '&${DataMapping().kLocationPath}=$listingLocation';
-    }
-    if ((categoryId?.isNotEmpty ?? false) && categoryId != kEmptyCategoryID) {
-      endPoint += '&${DataMapping().kCategoryPath}=$categoryId';
-    }
-    if (orderBy != null) {
-      endPoint += '&orderby=$orderBy';
-    }
-    if (order != null) {
-      endPoint += '&order=$order';
-    }
-    if (search != null) {
-      endPoint += '&search=$search';
-    }
-    if (featured != null) {
-      endPoint += '&featured=$featured';
-    }
-    printLog(endPoint);
-
-    var response = await httpGet(endPoint.toUri()!);
-
-    if (response.statusCode == 200) {
-      for (var item in convert.jsonDecode(response.body)) {
-        try {
-          var product = Product.fromListingJson(item);
-          list.add(product);
-        } catch (e) {
-          continue;
-        }
-      }
-    }
-    return list;
+    return await ZipBizApiService().fetchListings(
+      category: (categoryId != null && categoryId != kEmptyCategoryID) ? categoryId : null,
+      location: listingLocation?.toString(),
+      search: search,
+      featured: featured == true || featured == 'true',
+      page: int.tryParse('$page') ?? 1,
+      perPage: apiPageSize,
+    );
   }
 
   @override
@@ -221,59 +183,19 @@ class ListingService extends WooCommerceService {
         );
       }
 
-      final products = <Product>[];
       final page = int.tryParse('${configValue['page']}') ?? 1;
       final perPage = int.tryParse('${configValue['limit']}') ?? apiPageSize;
-      var endPoint =
-          '$domain/wp-json/wp/v2/${DataMapping().kProductPath}?_embed=true&page=$page&per_page=$perPage';
-      final language = lang?.toString();
-      if ((language?.isNotEmpty ?? false) && kAdvanceConfig.isMultiLanguages) {
-        endPoint += '&lang=$language';
-      }
-      final advancedParams = configValue['advancedParams'];
-      if (advancedParams is Map) {
-        advancedParams.forEach((key, value) {
-          endPoint += '&$key';
-          if (value?.toString().isNotEmpty ?? false) {
-            endPoint += '=$value';
-          }
-        });
-      }
       final category = configValue['category']?.toString();
-      if ((category?.isNotEmpty ?? false) && category != kEmptyCategoryID) {
-        endPoint += '&${DataMapping().kCategoryPath}=$category';
-      }
       final location = configValue['location']?.toString();
-      if (location?.isNotEmpty ?? false) {
-        endPoint += '&${DataMapping().kLocationPath}=$location';
-      }
-      final orderby = configValue['orderby']?.toString();
-      if (orderby?.isNotEmpty ?? false) {
-        endPoint += '&orderby=$orderby';
-      }
-      final order = configValue['order']?.toString();
-      if (order?.isNotEmpty ?? false) {
-        endPoint += '&order=$order';
-      }
       final featured = bool.tryParse('${configValue['featured']}') ?? false;
-      if (featured) {
-        endPoint += '&featured=$featured';
-      }
 
-      var response = await httpCache(
-        endPoint.toUri()!,
-        refreshCache: refreshCache,
+      return await ZipBizApiService().fetchListings(
+        category: (category != null && category.isNotEmpty && category != kEmptyCategoryID) ? category : null,
+        location: (location != null && location.isNotEmpty) ? location : null,
+        featured: featured ? true : null,
+        page: page,
+        perPage: perPage,
       );
-
-      printLog(endPoint);
-      if (response.statusCode == 200) {
-        for (var item in convert.jsonDecode(response.body)) {
-          final product = Product.fromListingJson(item);
-          products.add(product);
-        }
-      }
-
-      return products;
     } catch (e) {
       rethrow;
     }
@@ -299,26 +221,10 @@ class ListingService extends WooCommerceService {
                 useCompute: useCompute) ??
             [];
       }
-      var endpoint =
-          '$domain/wp-json/wp/v2/${DataMapping().kCategoryPath}?hide_empty=${kAdvanceConfig.hideEmptyCategories}&_embed&per_page=$limit&page=$page';
-
-      if (kExcludedCategoryIDs?.isNotEmpty ?? false) {
-        endpoint = endpoint.addUrlQuery('exclude=$kExcludedCategoryIDs');
+      if ((int.tryParse('$page') ?? 1) > 1) {
+        return [];
       }
-
-      endpoint = buildUrlByLang(endpoint);
-
-      var response = await httpGet(endpoint.toUri()!);
-      final body = convert.jsonDecode(response.body);
-      if (body is Map && body['message'] != null) {
-        throw Exception(body['message']);
-      } else {
-        var list = <Category>[];
-        for (var item in body) {
-          list.add(Category.fromListingJson(item));
-        }
-        return list;
-      }
+      return await ZipBizApiService().fetchCategories();
     } catch (e) {
       printLog('getCategories: $e');
       return [];
@@ -670,9 +576,8 @@ class ListingService extends WooCommerceService {
   @override
   Future<Product?> getProduct(id) async {
     try {
-      var endPoint = '$domain/wp-json/wp/v2/${DataMapping().kProductPath}/$id?_embed=true';
-      var response = await httpGet(endPoint.toUri()!);
-      return Product.fromListingJson(jsonDecode(response.body));
+      final data = await ZipBizApiService().getListingDetail(id);
+      return ZipBizApiService().mapLaravelListingToProduct(data);
     } catch (e) {
       if (e == 'Not Found' && _enableMultiVendor) {
         return _multiVendorServices?.getProduct(id);

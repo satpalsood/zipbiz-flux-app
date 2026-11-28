@@ -45,8 +45,31 @@ class _ZipBizProviderDetailScreenState
     super.initState();
     _initPackages();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadLiveListingDetail();
       _checkBookingStatus();
     });
+  }
+
+  Future<void> _loadLiveListingDetail() async {
+    final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+    if (listingId <= 0) return;
+    try {
+      final data = await ZipBizApiService().getListingDetail(listingId);
+      final hydrated = ZipBizApiService().mapLaravelListingToProduct(data);
+      if (!mounted) return;
+      setState(() {
+        if (hydrated.listingMenu != null && hydrated.listingMenu!.isNotEmpty) {
+          widget.product.listingMenu = hydrated.listingMenu;
+        }
+        if (hydrated.metaData.isNotEmpty) {
+          widget.product.metaData = hydrated.metaData;
+        }
+        if ((hydrated.location ?? '').isNotEmpty) {
+          widget.product.location = hydrated.location;
+        }
+        _initPackages();
+      });
+    } catch (_) {}
   }
 
   void _checkBookingStatus() async {

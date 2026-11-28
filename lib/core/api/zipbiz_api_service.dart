@@ -64,6 +64,7 @@ class ZipBizApiService {
         id: (catMap['id'] ?? '').toString(),
         name: catName,
         slug: (catMap['slug'] ?? '').toString(),
+        subCategories: const [],
       ));
     }
 
@@ -187,13 +188,14 @@ class ZipBizApiService {
     if (response.statusCode == 200) {
       final decoded = jsonDecode(response.body);
       final list = decoded is Map ? (decoded['data'] as List? ?? []) : [];
-      return list.whereType<Map>().map((c) {
+      return list.whereType<Map>().map<Category>((c) {
         return Category(
           id: (c['id'] ?? '').toString(),
           name: (c['name'] ?? '').toString(),
           slug: (c['slug'] ?? '').toString(),
           totalProduct: int.tryParse((c['listings_count'] ?? '0').toString()) ?? 0,
           image: (c['image'] ?? '').toString(),
+          subCategories: const [],
         );
       }).toList();
     }
@@ -204,8 +206,9 @@ class ZipBizApiService {
     final role = (u['role'] ?? 'customer').toString().toLowerCase();
     final fullName = (u['name'] ?? 'User').toString();
     final parts = fullName.split(' ');
-    return User(
+    final user = User.init(
       id: (u['id'] ?? '').toString(),
+      loggedIn: true,
       name: fullName,
       firstName: parts.isNotEmpty ? parts.first : fullName,
       lastName: parts.length > 1 ? parts.sublist(1).join(' ') : '',
@@ -213,10 +216,11 @@ class ZipBizApiService {
       email: (u['email'] ?? '').toString(),
       phoneNumber: (u['phone'] ?? '').toString(),
       cookie: token,
-      role: role,
-      isVender: role == 'vendor' || role == 'admin' || role == 'owner',
       picture: (u['avatar'] ?? '').toString(),
     );
+    user.role = role;
+    user.isVender = role == 'vendor' || role == 'admin' || role == 'owner';
+    return user;
   }
 
   /// Login via Laravel /api/v1/auth/login

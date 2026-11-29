@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 
 import '../../common/constants.dart';
 import '../../common/tools.dart';
+import '../../core/api/zipbiz_api_service.dart';
+import '../../models/entities/category.dart';
 import '../../frameworks/listing/screens/booking/booking.dart';
 import '../../menu/maintab_delegate.dart';
 import '../../models/entities/back_drop_arguments.dart';
@@ -89,11 +91,10 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   Future<void> _loadApiData() async {
     // 0. Fetch Website Categories & Admin Slides/Offers
     try {
-      final catsFuture = Services().api.getCategories();
+      final catsFuture = ZipBizApiService().fetchCategories();
       final homeCfgFuture = ZipBizApiService().getHomeConfig();
-      final results = await Future.wait([catsFuture, homeCfgFuture]);
-      final fetchedCats = results[0] as List<Category>;
-      final cfg = results[1] as Map<String, List<Map<String, dynamic>>>;
+      final fetchedCats = await catsFuture;
+      final cfg = await homeCfgFuture;
       if (mounted) {
         setState(() {
           if (fetchedCats.isNotEmpty) {
@@ -1253,8 +1254,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Color(0xFF5A4136),
+                                            fontSize: 10,
+                                            color: Color(0xFF5A4136),
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -1818,8 +1820,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Color(0xFF5A4136),
+                                            fontSize: 10,
+                                            color: Color(0xFF5A4136),
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -2131,8 +2134,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Color(0xFF5A4136),
+                                            fontSize: 10,
+                                            color: Color(0xFF5A4136),
+                                          ),
                                         ),
                                       ),
                                     ],

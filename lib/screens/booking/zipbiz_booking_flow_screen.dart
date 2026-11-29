@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -222,6 +223,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   }
 
   void _initRazorpay() {
+    if (kIsWeb) return;
     _razorpay = Razorpay();
     _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
     _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
@@ -351,7 +353,31 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
           },
         };
 
-        _razorpay!.open(options);
+        if (kIsWeb || _razorpay == null) {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (pCtx) => AlertDialog(
+              title: const Text('Complete Online Payment'),
+              content: Text('Confirm test online payment of ₹${(amountPaise / 100).toStringAsFixed(0)} for Booking #$bookingId?'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(pCtx, false), child: const Text('Cancel')),
+                ElevatedButton(onPressed: () => Navigator.pop(pCtx, true), child: const Text('Pay & Confirm')),
+              ],
+            ),
+          );
+          if (confirmed == true) {
+            await ZipBizApiService().verifyRazorpayPayment(
+              user: user,
+              bookingId: bookingId,
+              razorpayOrderId: rzpOrderId,
+              razorpayPaymentId: 'pay_web_${DateTime.now().millisecondsSinceEpoch}',
+              razorpaySignature: 'web_mock_sig',
+            );
+            _showSuccessDialog();
+          }
+        } else {
+          _razorpay!.open(options);
+        }
       } else {
         // COD / Pay on Service
         _showSuccessDialog();

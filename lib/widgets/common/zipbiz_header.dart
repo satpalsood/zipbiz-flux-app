@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../common/constants.dart';
+import '../../core/api/zipbiz_api_service.dart';
 import '../../core/state/zipbiz_cart_manager.dart';
 import '../../core/theme/zipbiz_colors.dart';
 import '../../models/user_model.dart';
@@ -10,9 +11,43 @@ import '../../screens/profile/zipbiz_bookmarks_screen.dart';
 class ZipBizLocationState {
   static final ValueNotifier<String> selectedLocation =
       ValueNotifier<String>('Mohali');
+  static final ValueNotifier<List<String>> savedAddressLabels =
+      ValueNotifier<List<String>>([]);
+  static String? _loadedUserId;
 
   static void setLocation(String loc) {
     selectedLocation.value = loc;
+  }
+
+  static Future<void> loadForUser(dynamic user) async {
+    if (user == null || user.id == null) return;
+    final uid = user.id.toString();
+    if (_loadedUserId == uid) return;
+    _loadedUserId = uid;
+
+    final billingAddr = (user.billing?.address1 ?? '').toString().trim();
+    if (billingAddr.isNotEmpty) {
+      selectedLocation.value = billingAddr;
+    }
+
+    try {
+      final addrs = await ZipBizApiService().getSavedAddresses(user);
+      if (addrs.isNotEmpty) {
+        final formatted = addrs
+            .map((a) {
+              final line = (a['address_line'] ?? '').toString().trim();
+              final lbl = (a['label'] ?? '').toString().trim();
+              if (line.isEmpty) return '';
+              return lbl.isNotEmpty ? '$lbl - $line' : line;
+            })
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (formatted.isNotEmpty) {
+          savedAddressLabels.value = formatted;
+          selectedLocation.value = formatted.first;
+        }
+      }
+    } catch (_) {}
   }
 }
 
@@ -70,6 +105,9 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
 
     final userModel = Provider.of<UserModel>(context, listen: false);
     final user = userModel.user;
+    if (user != null) {
+      ZipBizLocationState.loadForUser(user);
+    }
 
     return Container(
       color: bgColor,
@@ -373,17 +411,23 @@ void showZipBizLocationPicker(BuildContext context) {
               child: ValueListenableBuilder<String>(
                 valueListenable: ZipBizLocationState.selectedLocation,
                 builder: (context, currentLoc, _) {
+                  final saved = ZipBizLocationState.savedAddressLabels.value;
+                  final combined = <String>[
+                    ...saved,
+                    ...locations.where((l) => !saved.contains(l)),
+                  ];
                   return ListView.separated(
                     shrinkWrap: true,
-                    itemCount: locations.length,
+                    itemCount: combined.length,
                     separatorBuilder: (_, __) =>
                         const Divider(height: 1, indent: 48),
                     itemBuilder: (context, index) {
-                      final loc = locations[index];
+                      final loc = combined[index];
+                      final isSaved = index < saved.length;
                       final isSelected = loc == currentLoc;
                       return ListTile(
                         leading: Icon(
-                          Icons.location_on_outlined,
+                          isSaved ? Icons.home_outlined : Icons.location_on_outlined,
                           size: 20,
                           color: isSelected
                               ? const Color(0xFFFF672D)

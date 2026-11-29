@@ -52,6 +52,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // Dynamic API Data
   List<Product> _popularServices = [];
   List<Product> _popularProviders = [];
+  List<Category> _liveCategories = [];
+  List<Map<String, dynamic>> _appSlides = [];
+  List<Map<String, dynamic>> _appOffers = [];
   bool _isLoadingServices = true;
   bool _isLoadingProviders = true;
 
@@ -84,6 +87,26 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   }
 
   Future<void> _loadApiData() async {
+    // 0. Fetch Website Categories & Admin Slides/Offers
+    try {
+      final catsFuture = Services().api.getCategories();
+      final homeCfgFuture = ZipBizApiService().getHomeConfig();
+      final results = await Future.wait([catsFuture, homeCfgFuture]);
+      final fetchedCats = results[0] as List<Category>;
+      final cfg = results[1] as Map<String, List<Map<String, dynamic>>>;
+      if (mounted) {
+        setState(() {
+          if (fetchedCats.isNotEmpty) {
+            _liveCategories = fetchedCats
+                .where((c) => !['uncategorized', 'landing', 'suggestions', 'business'].contains((c.slug ?? '').toLowerCase()))
+                .toList();
+          }
+          _appSlides = cfg['slides'] ?? [];
+          _appOffers = cfg['offers'] ?? [];
+        });
+      }
+    } catch (_) {}
+
     // 1. Fetch Popular Services
     try {
       final services = await Services().api.fetchProductsLayout(
@@ -285,7 +308,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 2. HERO SLIDESHOW / BANNER CAROUSEL
   // ==========================================
   Widget _buildHeroCarousel(BuildContext context) {
-    final slides = [
+    final defaultSlides = [
       {
         'badge': 'LIMITED OFFER',
         'badgeBg': const Color(0xFFFF6B00),
@@ -335,6 +358,29 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         'action': () => _navigateToCategory('Electrician'),
       },
     ];
+
+    final List<Map<String, dynamic>> slides = _appSlides.isNotEmpty
+        ? _appSlides.map((s) {
+            final cat = (s['category'] ?? '').toString();
+            return <String, dynamic>{
+              'badge': (s['badge'] ?? 'FEATURED').toString(),
+              'badgeBg': const Color(0xFFFF6B00),
+              'title': (s['title'] ?? 'ZipBiz Verified Services').toString(),
+              'subtitle': (s['subtitle'] ?? 'Trusted professionals at your doorstep').toString(),
+              'cta': (s['cta'] ?? 'Book Now').toString(),
+              'ctaIcon': Icons.arrow_forward,
+              'image': (s['image_url'] ?? '').toString(),
+              'gradient': [
+                Colors.black.withOpacity(0.85),
+                Colors.black.withOpacity(0.4),
+                Colors.transparent
+              ],
+              'action': () => cat.isNotEmpty
+                  ? _navigateToCategory(cat)
+                  : MainTabControlDelegate.getInstance().changeTab(RouteList.category),
+            };
+          }).toList()
+        : defaultSlides;
 
     return Column(
       children: [
@@ -791,60 +837,101 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         ),
         const SizedBox(height: 12),
 
-        // 4 Columns Grid
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: categories.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 4,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 0.86,
-          ),
-          itemBuilder: (context, index) {
-            final cat = categories[index];
-            return GestureDetector(
-              onTap: () => _navigateToCategory(cat['name'] as String),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF5F5F7),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE4E2E1)),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: cat['bg'] as Color,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        cat['icon'] as IconData,
-                        color: cat['iconColor'] as Color,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      cat['name'] as String,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1B1C1C),
-                        height: 1.1,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+        // 4 Columns Grid (Dynamic from Website API with fallback)
+        Builder(
+          builder: (context) {
+            final displayCats = _liveCategories.isNotEmpty
+                ? _liveCategories.take(12).map((c) {
+                    final lower = (c.name ?? '').toLowerCase();
+                    final matchedLocal = categories.firstWhere(
+                      (m) => lower.contains((m['name'] as String).toLowerCase().split(' ').first),
+                      orElse: () => categories.first,
+                    );
+                    return {
+                      'name': c.name ?? 'Service',
+                      'slug': c.slug ?? '',
+                      'image': (c.image ?? '').trim(),
+                      'bg': matchedLocal['bg'] as Color,
+                      'icon': matchedLocal['icon'] as IconData,
+                      'iconColor': matchedLocal['iconColor'] as Color,
+                    };
+                  }).toList()
+                : categories.map((m) => {
+                    'name': m['name'],
+                    'slug': '',
+                    'image': '',
+                    'bg': m['bg'],
+                    'icon': m['icon'],
+                    'iconColor': m['iconColor'],
+                  }).toList();
+
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: displayCats.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.86,
               ),
+              itemBuilder: (context, index) {
+                final cat = displayCats[index];
+                final imgUrl = (cat['image'] ?? '').toString();
+                return GestureDetector(
+                  onTap: () => _navigateToCategory(cat['name'] as String),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF5F5F7),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE4E2E1)),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: cat['bg'] as Color,
+                            shape: BoxShape.circle,
+                          ),
+                          child: imgUrl.isNotEmpty
+                              ? FluxImage(
+                                  imageUrl: imgUrl,
+                                  fit: BoxFit.contain,
+                                  errorWidget: Icon(
+                                    cat['icon'] as IconData,
+                                    color: cat['iconColor'] as Color,
+                                    size: 20,
+                                  ),
+                                )
+                              : Icon(
+                                  cat['icon'] as IconData,
+                                  color: cat['iconColor'] as Color,
+                                  size: 20,
+                                ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          cat['name'] as String,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1B1C1C),
+                            height: 1.1,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             );
           },
         ),
@@ -1160,9 +1247,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                     children: [
                                       const Icon(Icons.schedule, size: 10, color: Color(0xFF5A4136)),
                                       const SizedBox(width: 3),
-                                      Text(
-                                        duration,
-                                        style: const TextStyle(
+                                      Expanded(
+                                        child: Text(
+                                          duration,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
                                           fontSize: 10,
                                           color: Color(0xFF5A4136),
                                         ),
@@ -1327,13 +1417,15 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                     if (hasLive) {
                       liveProvider = _popularProviders[index];
                       name = liveProvider.name ?? 'Verified';
-                      rating = '${liveProvider.averageRating ?? 4.9} (${liveProvider.ratingCount ?? 45} reviews)';
+                      rating = '${liveProvider.averageRating ?? 4.9} (${liveProvider.ratingCount ?? 0} reviews)';
                       price = (double.tryParse(liveProvider.price ?? '0') ?? 0) > 0
                           ? 'Starts ₹${liveProvider.price}'
                           : 'View Pricing';
-                      avatar = (liveProvider.imageFeature?.isNotEmpty ?? false)
-                          ? liveProvider.imageFeature!
-                          : (liveProvider.images.isNotEmpty ? liveProvider.images.first : '');
+                      avatar = (liveProvider.vendorAdminImageFeature?.isNotEmpty ?? false)
+                          ? liveProvider.vendorAdminImageFeature!
+                          : ((liveProvider.imageFeature?.isNotEmpty ?? false)
+                              ? liveProvider.imageFeature!
+                              : (liveProvider.images.isNotEmpty ? liveProvider.images.first : ''));
                     } else {
                       name = 'Professional Partner';
                       rating = '4.9 (100+ reviews)';
@@ -1720,9 +1812,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                     children: [
                                       const Icon(Icons.schedule, size: 10, color: Color(0xFF5A4136)),
                                       const SizedBox(width: 3),
-                                      Text(
-                                        duration,
-                                        style: const TextStyle(
+                                      Expanded(
+                                        child: Text(
+                                          duration,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
                                           fontSize: 10,
                                           color: Color(0xFF5A4136),
                                         ),
@@ -2030,9 +2125,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                     children: [
                                       const Icon(Icons.schedule, size: 10, color: Color(0xFF5A4136)),
                                       const SizedBox(width: 3),
-                                      Text(
-                                        duration,
-                                        style: const TextStyle(
+                                      Expanded(
+                                        child: Text(
+                                          duration,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
                                           fontSize: 10,
                                           color: Color(0xFF5A4136),
                                         ),
@@ -2125,7 +2223,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 7. PROMOTIONAL OFFERS & GUARANTEES (Cards Only, No Buttons)
   // ==========================================
   Widget _buildPromotionalOffers(BuildContext context, ThemeData theme) {
-    final offers = [
+    final defaultOffers = [
       {
         'badge': 'FESTIVAL SPECIAL',
         'title': 'Flat ₹150 OFF on Cleaning',
@@ -2155,6 +2253,27 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         'icon': Icons.group_add,
       },
     ];
+
+    final palette = [
+      const [Color(0xFFEA580C), Color(0xFFF59E0B)],
+      const [Color(0xFF1D4ED8), Color(0xFF06B6D4)],
+      const [Color(0xFF047857), Color(0xFF0D9488)],
+      const [Color(0xFF6B4EA4), Color(0xFF4338CA)],
+    ];
+    final List<Map<String, dynamic>> offers = _appOffers.isNotEmpty
+        ? List.generate(_appOffers.length, (i) {
+            final o = _appOffers[i];
+            final code = (o['coupon_code'] ?? '').toString();
+            return {
+              'badge': (o['badge'] ?? (code.isNotEmpty ? 'COUPON: $code' : 'EXCLUSIVE')).toString(),
+              'title': (o['title'] ?? 'Special Offer').toString(),
+              'desc': (o['subtitle'] ?? (code.isNotEmpty ? 'Use code $code at checkout' : '')).toString(),
+              'image': (o['image_url'] ?? '').toString(),
+              'gradient': palette[i % palette.length],
+              'icon': Icons.local_offer,
+            };
+          })
+        : defaultOffers;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2205,6 +2324,16 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 ),
                 child: Stack(
                   children: [
+                    if ((offer['image'] ?? '').toString().isNotEmpty)
+                      Positioned.fill(
+                        child: Opacity(
+                          opacity: 0.22,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: FluxImage(imageUrl: offer['image'].toString(), fit: BoxFit.cover),
+                          ),
+                        ),
+                      ),
                     Positioned(
                       right: -10,
                       bottom: -10,

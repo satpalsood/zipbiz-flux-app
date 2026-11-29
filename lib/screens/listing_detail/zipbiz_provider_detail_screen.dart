@@ -227,7 +227,20 @@ class _ZipBizProviderDetailScreenState
           for (var elem in group.menu) {
             final name = elem.name ?? 'Service Package';
             final price = double.tryParse(elem.price ?? '499') ?? 499.0;
+            int? svcId;
+            try {
+              final rawJson = _getMeta('_laravel_services');
+              if (rawJson != null && rawJson.startsWith('[')) {
+                final decoded = jsonDecode(rawJson) as List;
+                final match = decoded.cast<Map>().firstWhere(
+                  (m) => (m['name'] ?? m['title'] ?? '').toString() == name,
+                  orElse: () => <String, dynamic>{},
+                );
+                if (match['id'] != null) svcId = int.tryParse(match['id'].toString());
+              }
+            } catch (_) {}
             _packages.add({
+              if (svcId != null) 'id': svcId,
               'name': name,
               'price': price,
               'description': elem.description ?? 'Complete expert service with verified tools',

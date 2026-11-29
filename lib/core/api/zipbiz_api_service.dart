@@ -52,6 +52,7 @@ class ZipBizApiService {
     final desc = (item['description'] ?? item['tagline'] ?? '').toString();
 
     final img = resolveMediaUrl(item['featured_image_url'] ?? item['featured_image']);
+    final logoUrl = resolveMediaUrl(item['logo_url'] ?? item['logo'] ?? item['featured_image_url'] ?? item['featured_image']);
 
     final gallery = <String>[];
     if (item['gallery'] is List) {
@@ -120,6 +121,7 @@ class ZipBizApiService {
     final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
     final metaData = <Map<String, dynamic>>[
       {'key': '_friendly_address', 'value': friendlyAddr},
+      {'key': '_logo_url', 'value': logoUrl},
       {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
       {'key': '_min_booking_value', 'value': minBookingVal.toString()},
       if (item['badges'] != null)
@@ -140,11 +142,13 @@ class ZipBizApiService {
     p.description = desc;
     p.permalink = '${ServerConfig().url}/listings/${slug.isNotEmpty ? slug : idStr}';
     p.imageFeature = img;
+    p.vendorAdminImageFeature = logoUrl;
     p.images = gallery;
     p.price = displayPrice;
     p.regularPrice = displayPrice;
     p.averageRating = double.tryParse((item['average_rating'] ?? '4.8').toString()) ?? 4.8;
     p.ratingCount = int.tryParse((item['reviews_count'] ?? '0').toString()) ?? 0;
+    p.totalReview = p.ratingCount;
     p.categoryName = catName;
     p.categories = cats;
     if (cats.isNotEmpty) {
@@ -208,12 +212,52 @@ class ZipBizApiService {
           name: (c['name'] ?? '').toString(),
           slug: (c['slug'] ?? '').toString(),
           totalProduct: int.tryParse((c['listings_count'] ?? '0').toString()) ?? 0,
-          image: (c['image'] ?? '').toString(),
+          image: resolveMediaUrl(c['image_url'] ?? c['image'] ?? ''),
           subCategories: const [],
         );
       }).toList();
     }
     return [];
+  }
+
+  /// Fetch Admin-configured Home Slideshow Banners & Exclusive Offers
+  Future<Map<String, List<Map<String, dynamic>>>> getHomeConfig() async {
+    try {
+      final uri = Uri.parse('$_baseUrl/home-config');
+      final response = await http.get(uri, headers: {'Accept': 'application/json'});
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final data = decoded is Map ? (decoded['data'] ?? {}) : {};
+        final rawSlides = (data['slides'] as List? ?? []);
+        final rawOffers = (data['offers'] as List? ?? []);
+        return {
+          'slides': rawSlides.whereType<Map>().map((s) {
+            final m = Map<String, dynamic>.from(s);
+            m['image_url'] = resolveMediaUrl(m['image_url'] ?? m['image']);
+            return m;
+          }).toList(),
+          'offers': rawOffers.whereType<Map>().map((o) {
+            final m = Map<String, dynamic>.from(o);
+            m['image_url'] = resolveMediaUrl(m['image_url'] ?? m['image']);
+            return m;
+          }).toList(),
+        };
+      }
+    } catch (_) {}
+    return {'slides': [], 'offers': []};
+  }
+
+  Map<String, dynamic> _safeJsonDecode(http.Response response) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {}
+    return {
+      'success': false,
+      'message': 'Server returned HTTP ${response.statusCode}',
+    };
   }
 
   User _mapLaravelUser(Map<String, dynamic> u, String token) {
@@ -445,12 +489,12 @@ class ZipBizApiService {
     });
 
     final response = await http.post(url, headers: _getHeaders(user), body: body);
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode >= 200 && response.statusCode < 300 && data['success'] == true) {
       return data['data'] ?? {};
     } else {
-      throw Exception(data['message'] ?? 'Failed to create booking');
+      throw Exception(data['message'] ?? 'Failed to create booking (HTTP ${response.statusCode})');
     }
   }
 

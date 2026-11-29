@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:pull_to_refresh/pull_to_refresh.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../common/constants.dart';
 import '../../common/tools.dart';
 import '../../core/api/zipbiz_api_service.dart';
@@ -740,6 +741,24 @@ class _ZipBizBookingsDashboardScreenState
                         child: const Text('Close'),
                       ),
                     ),
+                    if (!isPaid && !status.contains('CANCEL') && !status.contains('REJECT')) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: ZipBizColors.primaryContainer,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _payUnpaidBooking(booking);
+                          },
+                          child: const Text('Pay Now', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
                     if (!status.contains('CANCEL') && !status.contains('REJECT')) ...[
                       const SizedBox(width: 10),
                       Expanded(
@@ -794,6 +813,65 @@ class _ZipBizBookingsDashboardScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _payUnpaidBooking(ListingBooking booking) async {
+    final user = Provider.of<UserModel>(context, listen: false).user;
+    final bId = int.tryParse((booking.id ?? booking.orderId ?? '0').toString()) ?? 0;
+    if (user == null || bId <= 0) return;
+
+    try {
+      final orderData = await ZipBizApiService().createRazorpayOrder(bId, user);
+      final rzp = Razorpay();
+      rzp.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse res) async {
+        try {
+          await ZipBizApiService().verifyRazorpayPayment(
+            user: user,
+            bookingId: bId,
+            razorpayOrderId: res.orderId ?? '',
+            razorpayPaymentId: res.paymentId ?? '',
+            razorpaySignature: res.signature ?? '',
+          );
+          _loadBookings();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Payment successful!'), backgroundColor: Colors.green),
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Payment verification failed: $e'), backgroundColor: Colors.red),
+            );
+          }
+        } finally {
+          rzp.clear();
+        }
+      });
+      rzp.on(Razorpay.EVENT_PAYMENT_ERROR, (PaymentFailureResponse res) {
+        rzp.clear();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(res.message ?? 'Payment cancelled'), backgroundColor: Colors.red),
+          );
+        }
+      });
+      rzp.open({
+        'key': orderData['key_id'],
+        'amount': orderData['amount_paise'],
+        'name': 'ZipBiz Marketplace',
+        'order_id': orderData['razorpay_order_id'],
+        'description': 'Booking #$bId Payment',
+        'prefill': {'email': user.email ?? '', 'contact': user.phoneNumber ?? ''},
+        'theme': {'color': '#4A1D96'},
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not initiate payment: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   void _showCancelConfirm(ListingBooking booking) {

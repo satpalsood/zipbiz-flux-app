@@ -91,152 +91,107 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // Left: Back button (if enabled) + ZipBiz Logo with left padding
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (canShowBack)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4.0),
-                      child: InkWell(
-                        onTap: onBack ?? () => Navigator.of(context).maybePop(),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          child: Icon(Icons.arrow_back_ios_new,
-                              size: 16, color: textColor),
+              // Left: Back button (if enabled) + Swiggy/Zomato-style Selected Location
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canShowBack)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4.0),
+                        child: InkWell(
+                          onTap: onBack ?? () => Navigator.of(context).maybePop(),
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(Icons.arrow_back_ios_new,
+                                size: 16, color: textColor),
+                          ),
                         ),
                       ),
-                    ),
-                  Padding(
-                    padding: EdgeInsets.only(left: canShowBack ? 0.0 : 10.0),
-                    child: GestureDetector(
-                      onTap: () {},
-                      child: Image.asset(
-                        'assets/images/logo.png',
-                        height: 26,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.location_on,
-                                color: Color(0xFFFF672D), size: 18),
-                            const SizedBox(width: 3),
-                            Text(
-                              'ZipBiz',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                color: textColor,
-                                letterSpacing: -0.5,
-                              ),
+                    if (showLocation)
+                      Flexible(
+                        child: InkWell(
+                          onTap: () => showZipBizLocationPicker(context),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                                left: canShowBack ? 2.0 : 8.0,
+                                right: 6.0,
+                                top: 4.0,
+                                bottom: 4.0),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.location_on,
+                                    size: 20, color: Color(0xFFFF672D)),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: ValueListenableBuilder<String>(
+                                    valueListenable:
+                                        ZipBizLocationState.selectedLocation,
+                                    builder: (context, location, _) {
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  location,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: textColor,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Icon(Icons.keyboard_arrow_down,
+                                                  size: 18, color: textColor),
+                                            ],
+                                          ),
+                                          Text(
+                                            'Tricity Service Area',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: isDark
+                                                  ? Colors.white60
+                                                  : const Color(0xFF7A7B7F),
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
 
-              // Center: Compact Location Dropdown Pill
-              if (showLocation)
-                InkWell(
-                  onTap: () => showZipBizLocationPicker(context),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? Colors.white.withOpacity(0.08)
-                          : const Color(0xFFF3F3F3),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: borderColor),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.location_on,
-                            size: 13, color: Color(0xFFFF672D)),
-                        const SizedBox(width: 3),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 80),
-                          child: ValueListenableBuilder<String>(
-                            valueListenable:
-                                ZipBizLocationState.selectedLocation,
-                            builder: (context, location, _) {
-                              return Text(
-                                location,
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: textColor,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.expand_more,
-                            size: 14, color: Color(0xFF7A7B7F)),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                const Spacer(),
-
-              // Right: Notification Bell, Heart (Bookmarks), Cart (with badge), Avatar (Profile)
+              // Right: Wishlist (Heart) & Cart (with badge) only
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 1. Notification Bell
-                  if (showNotification)
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.notifications_outlined,
-                              size: 21, color: textColor),
-                          constraints: const BoxConstraints(),
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                          onPressed: () {
-                            FluxNavigate.pushNamed(RouteList.notify,
-                                context: context);
-                          },
-                        ),
-                        Positioned(
-                          top: 4,
-                          right: 2,
-                          child: Container(
-                            padding: const EdgeInsets.all(3),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFFF672D),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Text(
-                              '3',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 8,
-                                fontWeight: FontWeight.bold,
-                                height: 1.0,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                  // 2. Heart (Bookmarks)
+                  // 1. Heart (Wishlist)
                   IconButton(
                     icon: Icon(Icons.favorite_border,
-                        size: 21, color: textColor),
+                        size: 22, color: textColor),
                     constraints: const BoxConstraints(),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                     onPressed: () {
                       Navigator.push(
                         context,
@@ -247,7 +202,7 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
                     },
                   ),
 
-                  // 3. Cart Icon with Item Badge
+                  // 2. Cart Icon with Item Badge
                   ValueListenableBuilder<int>(
                     valueListenable: ZipBizCartManager.cartCountNotifier,
                     builder: (context, count, _) {
@@ -256,9 +211,9 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
                         children: [
                           IconButton(
                             icon: Icon(Icons.shopping_cart_outlined,
-                                size: 21, color: textColor),
+                                size: 22, color: textColor),
                             constraints: const BoxConstraints(),
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                             onPressed: () {
                               ZipBizCartManager.showCartModal(context);
                             },
@@ -294,35 +249,6 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
                         ],
                       );
                     },
-                  ),
-
-                  // 4. Circular Profile Avatar Icon
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, right: 2),
-                    child: InkWell(
-                      onTap: () {
-                        FluxNavigate.pushNamed(RouteList.profile, context: context);
-                      },
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: ZipBizColors.primaryContainer,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: borderColor, width: 1),
-                          image: (user != null && user.picture != null && user.picture!.isNotEmpty)
-                              ? DecorationImage(
-                                  image: NetworkImage(user.picture!),
-                                  fit: BoxFit.cover,
-                                )
-                              : null,
-                        ),
-                        child: (user == null || user.picture == null || user.picture!.isEmpty)
-                            ? const Icon(Icons.person, size: 18, color: Colors.white)
-                            : null,
-                      ),
-                    ),
                   ),
                 ],
               ),

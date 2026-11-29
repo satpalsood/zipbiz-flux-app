@@ -721,7 +721,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
       },
       {
         'name': 'Plumber',
-        'icon': Icons.plumbing,
+        'icon': Icons.build,
         'bg': const Color(0xFFE0F2FE), // sky-100
         'iconColor': const Color(0xFF0284C7), // sky-600
       },
@@ -733,7 +733,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
       },
       {
         'name': 'Home Salon',
-        'icon': Icons.face_retouching_natural,
+        'icon': Icons.spa,
         'bg': const Color(0xFFF3E8FF), // purple-100
         'iconColor': const Color(0xFF7E22CE), // purple-700
       },
@@ -751,13 +751,13 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
       },
       {
         'name': 'Maid',
-        'icon': Icons.dry_cleaning,
+        'icon': Icons.woman,
         'bg': const Color(0xFFFFE4E6), // rose-100
         'iconColor': const Color(0xFFE11D48), // rose-600
       },
       {
         'name': 'Care Giver',
-        'icon': Icons.volunteer_activism,
+        'icon': Icons.medical_services,
         'bg': const Color(0xFFD1FAE5), // emerald-100
         'iconColor': const Color(0xFF047857), // emerald-700
       },
@@ -888,8 +888,53 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // ==========================================
   // 5. SLIDING SECTION: POPULAR SERVICES
   // ==========================================
+  List<Map<String, dynamic>> _extractLiveServices({String? filterKeyword}) {
+    final results = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    final allProducts = [..._popularServices, ..._popularProviders];
+    for (final p in allProducts) {
+      final pName = (p.name ?? '').toLowerCase();
+      final pCat = (p.categoryName ?? '').toLowerCase();
+      final listingMatches = filterKeyword == null ||
+          pName.contains(filterKeyword) ||
+          pCat.contains(filterKeyword);
+      final listingImg = (p.imageFeature?.isNotEmpty ?? false)
+          ? p.imageFeature!
+          : (p.images.isNotEmpty ? p.images.first : '');
+      final ratingStr = '${p.averageRating ?? 4.8} (${p.ratingCount ?? 20})';
+
+      if (p.listingMenu != null && p.listingMenu!.isNotEmpty) {
+        for (final menuGroup in p.listingMenu!) {
+          final items = (menuGroup as dynamic).menu as List? ?? [];
+          for (final item in items) {
+            final title = (item.name ?? '').toString().trim();
+            if (title.isEmpty) continue;
+            final svcMatches = listingMatches || title.toLowerCase().contains(filterKeyword ?? '');
+            if (!svcMatches) continue;
+            if (!seen.add('${p.id}:$title')) continue;
+            final rawPrice = double.tryParse((item.price ?? '0').toString()) ?? 0;
+            final img = ((item.image ?? '').toString().isNotEmpty)
+                ? item.image.toString()
+                : (((item.thumb ?? '').toString().isNotEmpty) ? item.thumb.toString() : listingImg);
+            results.add({
+              'title': title,
+              'rating': ratingStr,
+              'duration': p.name ?? 'Verified',
+              'price': rawPrice > 0 ? '₹${rawPrice.toStringAsFixed(0)}' : 'View',
+              'image': img,
+              'type': filterKeyword ?? 'service',
+              'product': p,
+            });
+          }
+        }
+      }
+    }
+    return results;
+  }
+
   Widget _buildPopularServicesSlider(BuildContext context, ThemeData theme) {
-    final popularServices5 = [
+    final liveServices = _extractLiveServices();
+    final List<Map<String, dynamic>> popularServices5 = liveServices.isNotEmpty ? liveServices.take(8).toList() : [
       {
         'title': '2 Hours Maid Service',
         'rating': '4.9 (520)',
@@ -992,14 +1037,22 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
             separatorBuilder: (_, __) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final item = popularServices5[index];
-              final title = item['title']!;
-              final rating = item['rating']!;
-              final duration = item['duration']!;
-              final price = item['price']!;
-              final img = item['image']!;
-              final type = item['type']!;
+              final title = (item['title'] ?? '').toString();
+              final rating = (item['rating'] ?? '4.8').toString();
+              final duration = (item['duration'] ?? '').toString();
+              final price = (item['price'] ?? '').toString();
+              final img = (item['image'] ?? '').toString();
+              final type = (item['type'] ?? 'service').toString();
 
               void handleServiceTap() {
+                if (item['product'] is Product) {
+                  FluxNavigate.pushNamed(
+                    RouteList.productDetail,
+                    arguments: item['product'],
+                    context: context,
+                  );
+                  return;
+                }
                 if (type == 'maid') {
                   _openServiceBySlug(
                     'zipbiz-maid-service',
@@ -1275,10 +1328,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                       liveProvider = _popularProviders[index];
                       name = liveProvider.name ?? 'Verified';
                       rating = '${liveProvider.averageRating ?? 4.9} (${liveProvider.ratingCount ?? 45} reviews)';
-                      price = liveProvider.price?.isNotEmpty ?? false
+                      price = (double.tryParse(liveProvider.price ?? '0') ?? 0) > 0
                           ? 'Starts ₹${liveProvider.price}'
-                          : 'Starts ₹199';
-                      avatar = liveProvider.imageFeature ?? '';
+                          : 'View Pricing';
+                      avatar = (liveProvider.imageFeature?.isNotEmpty ?? false)
+                          ? liveProvider.imageFeature!
+                          : (liveProvider.images.isNotEmpty ? liveProvider.images.first : '');
                     } else {
                       name = 'Professional Partner';
                       rating = '4.9 (100+ reviews)';
@@ -1474,7 +1529,8 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 6a. SLIDING SECTION: MAID SERVICES
   // ==========================================
   Widget _buildMaidServicesSlider(BuildContext context, ThemeData theme) {
-    final maidServices = [
+    final liveMaid = _extractLiveServices(filterKeyword: 'maid');
+    final List<Map<String, dynamic>> maidServices = liveMaid.isNotEmpty ? liveMaid.take(8).toList() : [
       {
         'title': '1 Hour Maid Service',
         'rating': '4.8 (320)',
@@ -1569,11 +1625,11 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
             separatorBuilder: (_, __) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final item = maidServices[index];
-              final title = item['title']!;
-              final rating = item['rating']!;
-              final duration = item['duration']!;
-              final price = item['price']!;
-              final img = item['image']!;
+              final title = (item['title'] ?? '').toString();
+              final rating = (item['rating'] ?? '4.8').toString();
+              final duration = (item['duration'] ?? '').toString();
+              final price = (item['price'] ?? '').toString();
+              final img = (item['image'] ?? '').toString();
 
               return GestureDetector(
                 onTap: redirectToMaidListing,
@@ -1759,7 +1815,8 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 6b. SLIDING SECTION: DEEP CLEANING SERVICES
   // ==========================================
   Widget _buildDeepCleaningServicesSlider(BuildContext context, ThemeData theme) {
-    final cleaningServices = [
+    final liveClean = _extractLiveServices(filterKeyword: 'clean');
+    final List<Map<String, dynamic>> cleaningServices = liveClean.isNotEmpty ? liveClean.take(8).toList() : [
       {
         'title': 'Bathroom Cleaning',
         'rating': '4.8 (390)',
@@ -1878,11 +1935,11 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
             separatorBuilder: (_, __) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final item = cleaningServices[index];
-              final title = item['title']!;
-              final rating = item['rating']!;
-              final duration = item['duration']!;
-              final price = item['price']!;
-              final img = item['image']!;
+              final title = (item['title'] ?? '').toString();
+              final rating = (item['rating'] ?? '4.8').toString();
+              final duration = (item['duration'] ?? '').toString();
+              final price = (item['price'] ?? '').toString();
+              final img = (item['image'] ?? '').toString();
 
               return GestureDetector(
                 onTap: redirectToCleaningListing,

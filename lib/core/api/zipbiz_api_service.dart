@@ -29,6 +29,21 @@ class ZipBizApiService {
     return headers;
   }
 
+  /// Resolve relative or localhost media URLs against ServerConfig().url
+  String resolveMediaUrl(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty) return '';
+    final base = ServerConfig().url.replaceAll(RegExp(r'/$'), '');
+    if (RegExp(r'^https?://(127\.0\.0\.1|localhost)(:\d+)?', caseSensitive: false).hasMatch(s)) {
+      return s.replaceFirst(RegExp(r'^https?://(127\.0\.0\.1|localhost)(:\d+)?', caseSensitive: false), base);
+    }
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+      return s;
+    }
+    final clean = s.replaceFirst(RegExp(r'^/+'), '');
+    return '$base/$clean';
+  }
+
   /// Map Laravel listing JSON to FluxStore Product
   Product mapLaravelListingToProduct(Map<String, dynamic> item) {
     final idStr = (item['id'] ?? '').toString();
@@ -36,19 +51,13 @@ class ZipBizApiService {
     final slug = (item['slug'] ?? '').toString();
     final desc = (item['description'] ?? item['tagline'] ?? '').toString();
 
-    String img = (item['featured_image_url'] ?? item['featured_image'] ?? '').toString();
-    if (img.isNotEmpty && !img.startsWith('http')) {
-      img = '${ServerConfig().url}/$img'.replaceAll('//storage', '/storage');
-    }
+    final img = resolveMediaUrl(item['featured_image_url'] ?? item['featured_image']);
 
     final gallery = <String>[];
     if (item['gallery'] is List) {
       for (final g in item['gallery']) {
-        var gs = g.toString();
-        if (gs.isNotEmpty && !gs.startsWith('http')) {
-          gs = '${ServerConfig().url}/$gs'.replaceAll('//storage', '/storage');
-        }
-        if (gs.isNotEmpty) gallery.add(gs);
+        final gs = resolveMediaUrl(g);
+        if (gs.isNotEmpty && !gallery.contains(gs)) gallery.add(gs);
       }
     }
     if (img.isNotEmpty && !gallery.contains(img)) {
@@ -79,14 +88,15 @@ class ZipBizApiService {
         }
         final group = (s['category_name'] ?? 'Services').toString().trim();
         final key = group.isEmpty ? 'Services' : group;
+        final svcImg = resolveMediaUrl(s['image'] ?? s['thumb']);
         groupedServices.putIfAbsent(key, () => []).add({
           'id': s['id'],
           'name': s['name'] ?? s['title'] ?? 'Service',
           'price': sPrice.toString(),
           'description': s['description'] ?? '',
           'bookable': 'on',
-          'image': s['image'] ?? '',
-          'thumb': s['image'] ?? '',
+          'image': svcImg,
+          'thumb': svcImg,
           'allow_quantity': s['allow_quantity'] == true || s['allow_quantity'] == 1,
           'price_type': s['price_type'] ?? 'one_time',
         });
@@ -101,15 +111,19 @@ class ZipBizApiService {
     }).toList();
 
     final minBookingVal = double.tryParse((item['min_booking_value'] ?? '0').toString()) ?? 0.0;
-    final displayPrice = minServicePrice > 0
-        ? minServicePrice.toStringAsFixed(0)
-        : (minBookingVal > 0 ? minBookingVal.toStringAsFixed(0) : '0');
+    final priceMin = double.tryParse((item['price_min'] ?? '0').toString()) ?? 0.0;
+    final effectiveMinPrice = minServicePrice > 0
+        ? minServicePrice
+        : (priceMin > 0 ? priceMin : minBookingVal);
+    final displayPrice = effectiveMinPrice > 0 ? effectiveMinPrice.toStringAsFixed(0) : '0';
 
     final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
     final metaData = <Map<String, dynamic>>[
       {'key': '_friendly_address', 'value': friendlyAddr},
       {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
       {'key': '_min_booking_value', 'value': minBookingVal.toString()},
+      if (item['badges'] != null)
+        {'key': '_badges', 'value': jsonEncode(item['badges'])},
       if (item['mandatory_fees'] != null)
         {'key': '_mandatory_fees', 'value': jsonEncode(item['mandatory_fees'])},
       if (item['show_faqs'] == true && item['faqs'] != null)
@@ -390,23 +404,37 @@ class ZipBizApiService {
     final selectedServices = services.map((s) {
       if (s is Map) {
         return {
-          'id': s['id'],
-          'quantity': s['quantity'] ?? s['qty'] ?? 1,
+          if (s['id'] != null) 'id': int.tryParse(s['id'].toString()) ?? s['id'],
+          'name': (s['name'] ?? s['title'] ?? 'Service').toString(),
+          'price': double.tryParse((s['price'] ?? '0').toString()) ?? 0.0,
+          'quantity': int.tryParse((s['quantity'] ?? s['qty'] ?? '1').toString()) ?? 1,
         };
       }
       return {'id': s, 'quantity': 1};
     }).toList();
 
+    final rawStreet = (address['street'] ?? address['address_line'] ?? address['address'] ?? '').toString().trim();
+    final rawHouse = (address['house'] ?? '').toString().trim();
+    final rawArea = (address['area'] ?? address['friendly_address'] ?? '').toString().trim();
+    final fullAddress = [rawHouse, rawStreet, rawArea].where((e) => e.isNotEmpty).join(', ');
+    final safeEmail = ((address['email'] ?? user.email ?? '').toString().trim().isNotEmpty)
+        ? (address['email'] ?? user.email).toString().trim()
+        : 'customer@zipbiz.in';
+    final safePhone = ((address['phone'] ?? user.phoneNumber ?? '').toString().trim().isNotEmpty)
+        ? (address['phone'] ?? user.phoneNumber).toString().trim()
+        : '9999999999';
+
     final body = jsonEncode({
       'listing_id': listingId,
       'booking_date': date,
       'start_time': timeSlot,
+      'time_slot': timeSlot,
       'selected_services': selectedServices,
       'customer_name': address['name'] ?? user.name ?? 'Customer',
-      'customer_email': address['email'] ?? user.email ?? '',
-      'customer_phone': address['phone'] ?? user.phoneNumber ?? '',
-      'customer_area': address['area'] ?? address['friendly_address'] ?? '',
-      'customer_address': address['street'] ?? address['address_line'] ?? address['address'] ?? '',
+      'customer_email': safeEmail,
+      'customer_phone': safePhone,
+      'customer_area': rawArea,
+      'customer_address': fullAddress.isNotEmpty ? fullAddress : 'Customer Address',
       'customer_city': address['city'] ?? '',
       'notes': notes,
       'payment_method': paymentMethod,

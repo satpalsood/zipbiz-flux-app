@@ -1683,13 +1683,13 @@ Map<String, dynamic> environment = {
 
     ///  Type should be: 'fade-in', 'zoom-in', 'zoom-out', 'top-down', 'rive', 'flare', 'static'
     "type": "fade-in",
-    "image": "assets/images/splashscreen.png",
+    "image": "assets/images/zipbiz-logo-white.png",
     "boxFit": "contain",
-    "backgroundColor": "#3B0764",
+    "backgroundColor": "#4A1D96",
     "paddingTop": 0,
     "paddingBottom": 0,
-    "paddingLeft": 0,
-    "paddingRight": 0,
+    "paddingLeft": 64,
+    "paddingRight": 64,
   },
   "reviewConfig": {
     "service": "native",

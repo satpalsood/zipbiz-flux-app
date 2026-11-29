@@ -64,6 +64,12 @@ class _ZipBizProviderDetailScreenState
         if (hydrated.metaData.isNotEmpty) {
           widget.product.metaData = hydrated.metaData;
         }
+        if ((hydrated.imageFeature ?? '').isNotEmpty) {
+          widget.product.imageFeature = hydrated.imageFeature;
+        }
+        if (hydrated.images.isNotEmpty) {
+          widget.product.images = hydrated.images;
+        }
         if ((hydrated.location ?? '').isNotEmpty) {
           widget.product.location = hydrated.location;
         }
@@ -122,6 +128,26 @@ class _ZipBizProviderDetailScreenState
       }
     } catch (_) {}
     return null;
+  }
+
+  List<String> _getBadges() {
+    final out = <String>[];
+    final raw = _getMeta('_badges');
+    if (raw != null && raw.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final b in decoded) {
+            if (b is Map && (b['name'] ?? '').toString().isNotEmpty) {
+              out.add(b['name'].toString());
+            } else if (b is String && b.isNotEmpty) {
+              out.add(b);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return out;
   }
 
   List<Map<String, String>> _getFaqs() {
@@ -206,6 +232,7 @@ class _ZipBizProviderDetailScreenState
               'price': price,
               'description': elem.description ?? 'Complete expert service with verified tools',
               'duration': '60 mins',
+              'image': (elem.image?.isNotEmpty ?? false) ? elem.image! : (elem.thumb ?? ''),
             });
           }
         } else if (group is Map) {
@@ -219,6 +246,7 @@ class _ZipBizProviderDetailScreenState
                 'price': price,
                 'description': elem is Map ? (elem['description']?.toString() ?? 'Complete expert service with verified tools') : 'Complete expert service with verified tools',
                 'duration': '60 mins',
+                'image': elem is Map ? (elem['image']?.toString() ?? elem['thumb']?.toString() ?? '') : '',
               });
             }
           }
@@ -357,17 +385,23 @@ class _ZipBizProviderDetailScreenState
                           height: 220,
                           width: double.infinity,
                           color: ZipBizColors.surfaceContainer,
-                          child: (_heroImage != null && _heroImage!.isNotEmpty)
-                              ? Image.network(
-                                  _heroImage!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                      Icons.home_repair_service,
-                                      size: 60,
-                                      color: Colors.grey),
-                                )
-                              : const Icon(Icons.home_repair_service,
-                                  size: 60, color: Colors.grey),
+                          child: () {
+                            final gallery = <String>[
+                              if (_heroImage != null && _heroImage!.isNotEmpty) _heroImage!,
+                              ...p.images.where((u) => u.isNotEmpty && u != _heroImage && u != kDefaultImage),
+                            ];
+                            if (gallery.isEmpty) {
+                              return const Icon(Icons.home_repair_service, size: 60, color: Colors.grey);
+                            }
+                            return PageView.builder(
+                              itemCount: gallery.length,
+                              itemBuilder: (_, gIdx) => Image.network(
+                                gallery[gIdx],
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const Icon(Icons.home_repair_service, size: 60, color: Colors.grey),
+                              ),
+                            );
+                          }(),
                         ),
                         // Gradient overlay
                         Positioned.fill(
@@ -457,7 +491,7 @@ class _ZipBizProviderDetailScreenState
                                       const SizedBox(width: 4),
                                       Expanded(
                                         child: Text(
-                                          p.location ?? 'Chandigarh, Mohali, Panchkula & Zirakpur',
+                                          _getMeta('_friendly_address') ?? p.location ?? 'Chandigarh, Mohali, Panchkula & Zirakpur',
                                           style: ZipBizTypography.bodySmall,
                                         ),
                                       ),
@@ -476,7 +510,30 @@ class _ZipBizProviderDetailScreenState
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
+                        if (_getBadges().isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _getBadges().map((bName) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: ZipBizColors.primaryFixed.withOpacity(0.45),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.verified, size: 12, color: ZipBizColors.primaryContainer),
+                                    const SizedBox(width: 4),
+                                    Text(bName, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: ZipBizColors.primary)),
+                                  ],
+                                ),
+                              )).toList(),
+                            ),
+                          ),
                         // Tags
                         Wrap(
                           spacing: 6,
@@ -548,44 +605,69 @@ class _ZipBizProviderDetailScreenState
                     children: _packages.map((pkg) {
                       final name = pkg['name'] as String;
                       final price = pkg['price'] as double;
+                      final svcImg = (pkg['image'] ?? '').toString();
                       final isSelected = _selectedPackageNames.contains(name);
 
                       return ZipBizCard(
                         margin: const EdgeInsets.only(bottom: 10),
-                        color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.2) : ZipBizColors.surfaceContainerLowest,
+                        color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.18) : ZipBizColors.surfaceContainerLowest,
                         border: Border.all(
                           color: isSelected ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
                           width: isSelected ? 1.5 : 1,
                         ),
                         onTap: () => _togglePackage(name, price),
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Checkbox(
-                              value: isSelected,
-                              activeColor: ZipBizColors.primaryContainer,
-                              onChanged: (_) => _togglePackage(name, price),
-                            ),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(name, style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
-                                  const SizedBox(height: 4),
-                                  Text(pkg['description'], style: ZipBizTypography.bodySmall),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    children: [
-                                      const Icon(Icons.schedule, size: 14, color: Colors.grey),
-                                      const SizedBox(width: 4),
-                                      Text(pkg['duration'], style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                                    ],
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '₹${price.toStringAsFixed(0)}',
+                                    style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15.5, color: ZipBizColors.primary, fontWeight: FontWeight.w800),
                                   ),
+                                  const SizedBox(height: 4),
+                                  Text(pkg['description'], maxLines: 2, overflow: TextOverflow.ellipsis, style: ZipBizTypography.bodySmall),
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Text('₹${price.toStringAsFixed(0)}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17, color: ZipBizColors.primary)),
+                            const SizedBox(width: 12),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    width: 72,
+                                    height: 64,
+                                    color: ZipBizColors.surfaceContainer,
+                                    child: svcImg.isNotEmpty
+                                        ? Image.network(svcImg, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.cleaning_services, color: Colors.grey, size: 26))
+                                        : const Icon(Icons.cleaning_services, color: Colors.grey, size: 26),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                InkWell(
+                                  onTap: () => _togglePackage(name, price),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: isSelected ? ZipBizColors.primaryContainer : Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: ZipBizColors.primaryContainer, width: 1.2),
+                                    ),
+                                    child: Text(
+                                      isSelected ? 'ADDED ✓' : 'ADD',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isSelected ? Colors.white : ZipBizColors.primaryContainer),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       );

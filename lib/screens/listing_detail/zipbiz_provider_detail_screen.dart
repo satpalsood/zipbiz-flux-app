@@ -462,7 +462,7 @@ class _ZipBizProviderDetailScreenState
   @override
   Widget build(BuildContext context) {
     final p = widget.product;
-    bool isAccepting = ZipBizBookingAvailability.isAcceptingNotifier.value;
+    bool isAccepting = true;
     for (final m in p.metaData) {
       final k = (m['key'] ?? '').toString();
       final v = m['value'];
@@ -1280,7 +1280,7 @@ class _ZipBizProviderDetailScreenState
                       else
                         ..._reviews.map((rev) {
                           final uMap = rev['user'] is Map ? rev['user'] as Map : null;
-                          final rName = (uMap?['name'] ?? rev['user_name'] ?? 'Verified Customer').toString();
+                          final rName = (uMap?['name'] ?? rev['user_name'] ?? rev['author'] ?? 'Customer').toString();
                           final rStars = int.tryParse((rev['rating'] ?? '5').toString()) ?? 5;
                           final rComment = (rev['comment'] ?? '').toString();
                           return ZipBizCard(
@@ -1360,7 +1360,7 @@ class _ZipBizProviderDetailScreenState
                               ),
                               const SizedBox(height: 10),
                               ZipBizButton(
-                                text: 'Submit Verified Review',
+                                text: 'Submit Review',
                                 isLoading: _isSubmittingReview,
                                 width: double.infinity,
                                 height: 42,

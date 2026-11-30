@@ -64,6 +64,8 @@ class _ZipBizOrdersScreenState extends State<ZipBizOrdersScreen> {
     final subtotal = double.tryParse((order['services_subtotal'] ?? '0').toString()) ?? 0.0;
     final vendorFee = double.tryParse((order['vendor_fee'] ?? '0').toString()) ?? 0.0;
     final platformFee = double.tryParse((order['platform_fee'] ?? '0').toString()) ?? 0.0;
+    final vendorFees = (order['vendor_fees'] as List? ?? []).whereType<Map>().toList();
+    final adminFees = (order['admin_fees'] as List? ?? []).whereType<Map>().toList();
     final discount = double.tryParse((order['discount_amount'] ?? '0').toString()) ?? 0.0;
     final total = double.tryParse((order['total_price'] ?? '0').toString()) ?? 0.0;
     final paid = double.tryParse((order['advance_paid'] ?? '0').toString()) ?? 0.0;
@@ -114,8 +116,22 @@ class _ZipBizOrdersScreenState extends State<ZipBizOrdersScreen> {
                 const Divider(height: 20),
               ],
               _summaryRow('Services Subtotal', '₹${subtotal.toStringAsFixed(0)}'),
-              if (vendorFee > 0) _summaryRow('Vendor Mandatory Fee', '₹${vendorFee.toStringAsFixed(0)}'),
-              if (platformFee > 0) _summaryRow('Platform & Tax Fee', '₹${platformFee.toStringAsFixed(0)}'),
+              if (vendorFees.isNotEmpty)
+                ...vendorFees.map((vf) {
+                  final amt = double.tryParse('${vf['price'] ?? vf['amount'] ?? 0}') ?? 0.0;
+                  final name = (vf['title'] ?? vf['label'] ?? 'Partner Fee').toString();
+                  return amt > 0 ? _summaryRow(name, '₹${amt.toStringAsFixed(0)}') : const SizedBox.shrink();
+                })
+              else if (vendorFee > 0)
+                _summaryRow('Visiting Fee', '₹${vendorFee.toStringAsFixed(0)}'),
+              if (adminFees.isNotEmpty)
+                ...adminFees.map((af) {
+                  final amt = double.tryParse('${af['amount'] ?? af['value'] ?? 0}') ?? 0.0;
+                  final name = (af['label'] ?? af['title'] ?? 'Platform Fee').toString();
+                  return amt > 0 ? _summaryRow(name, '₹${amt.toStringAsFixed(0)}') : const SizedBox.shrink();
+                })
+              else if (platformFee > 0)
+                _summaryRow('Platform Fee', '₹${platformFee.toStringAsFixed(0)}'),
               if (discount > 0)
                 _summaryRow(
                   'Coupon Discount ${(order['coupon_code'] ?? '').toString().isNotEmpty ? "(${order['coupon_code']})" : ""}',
@@ -290,22 +306,32 @@ class _ZipBizOrdersScreenState extends State<ZipBizOrdersScreen> {
                                           OutlinedButton(
                                             onPressed: () => _showOrderDetailsModal(o),
                                             style: OutlinedButton.styleFrom(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                              alignment: Alignment.center,
                                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                             ),
-                                            child: const Text('Details', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                            child: const Text('Details', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, height: 1.0)),
                                           ),
                                           const SizedBox(width: 8),
-                                          ElevatedButton.icon(
-                                            icon: const Icon(Icons.download, size: 15),
-                                            label: const Text('Invoice', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: ZipBizColors.primaryContainer,
-                                              foregroundColor: Colors.white,
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                          Material(
+                                            color: ZipBizColors.primaryContainer,
+                                            borderRadius: BorderRadius.circular(8),
+                                            child: InkWell(
+                                              onTap: () => _downloadInvoice(o),
+                                              borderRadius: BorderRadius.circular(8),
+                                              child: const Padding(
+                                                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                                                child: Center(
+                                                  child: Text(
+                                                    'Invoice',
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white, height: 1.0),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
-                                            onPressed: () => _downloadInvoice(o),
                                           ),
                                         ],
                                       ),

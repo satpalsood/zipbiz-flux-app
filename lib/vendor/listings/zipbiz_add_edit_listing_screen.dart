@@ -26,7 +26,7 @@ class _ZipBizAddEditListingScreenState
   bool _isSubmitting = false;
 
   // Step 1: Listing Type
-  String _listingType = 'service'; // 'service', 'rent', 'others'
+  String _listingType = 'doorstep'; // 'doorstep', 'onsite'
 
   // Step 2: Basic Info
   final _titleController = TextEditingController();
@@ -302,12 +302,17 @@ class _ZipBizAddEditListingScreenState
   }
 
   void _populateInitialData(Map<String, dynamic> item) {
-    _listingType = item['listing_type'] ?? 'service';
-    _titleController.text = item['title'] ?? '';
+    final rawType = (item['listing_type'] ?? 'doorstep').toString().toLowerCase();
+    _listingType = (rawType == 'onsite' || rawType == 'on-site' || rawType == 'rent' || rawType == 'others')
+        ? 'onsite'
+        : 'doorstep';
+    _titleController.text = (item['title'] ?? '').toString();
 
     // Safe category parsing (supports String, Map, or List)
     String catName = 'Electrician';
-    if (item['category'] != null && item['category'].toString().trim().isNotEmpty) {
+    if (item['category'] is Map && item['category']['name'] != null) {
+      catName = item['category']['name'].toString().trim();
+    } else if (item['category'] != null && item['category'] is! Map && item['category'].toString().trim().isNotEmpty) {
       catName = item['category'].toString().trim();
     } else if (item['categories'] is List && (item['categories'] as List).isNotEmpty) {
       final first = (item['categories'] as List).first;
@@ -322,14 +327,23 @@ class _ZipBizAddEditListingScreenState
     }
     _selectedCategory = catName;
 
-    _logoUrlController.text = item['featured_image'] ?? item['featured_image_url'] ?? item['image'] ?? '';
-    _addressController.text = item['address'] ?? '';
-    _friendlyAddressController.text = item['friendly_address'] ?? '';
+    _logoUrlController.text = (item['featured_image_url'] ?? item['featured_image'] ?? item['image'] ?? '').toString();
+    _addressController.text = (item['address'] ?? '').toString();
+    _friendlyAddressController.text = (item['friendly_address'] ?? '').toString();
 
     // Safe region parsing (supports String, Map, or List)
     String regName = 'Mohali';
-    if (item['region'] != null && item['region'].toString().trim().isNotEmpty) {
+    if (item['location'] is Map && item['location']['name'] != null) {
+      regName = item['location']['name'].toString().trim();
+    } else if (item['region'] != null && item['region'] is! Map && item['region'].toString().trim().isNotEmpty) {
       regName = item['region'].toString().trim();
+    } else if (item['locations'] is List && (item['locations'] as List).isNotEmpty) {
+      final first = (item['locations'] as List).first;
+      if (first is Map) {
+        regName = (first['name'] ?? first['title'] ?? 'Mohali').toString();
+      } else if (first != null) {
+        regName = first.toString();
+      }
     } else if (item['regions'] is List && (item['regions'] as List).isNotEmpty) {
       final first = (item['regions'] as List).first;
       if (first is Map) {
@@ -350,11 +364,20 @@ class _ZipBizAddEditListingScreenState
     _phoneController.text = item['phone'] ?? '';
     _emailController.text = item['email'] ?? '';
     _websiteController.text = item['website'] ?? '';
-    _visitingFeeController.text = '${item['visiting_fee'] ?? '149'}';
-    _inspectionFeeController.text = '${item['inspection_fee'] ?? '199'}';
+    _visitingFeeController.text = '${item['visiting_fee'] ?? '0'}';
+    _inspectionFeeController.text = '${item['inspection_fee'] ?? '0'}';
+    if (item['mandatory_fees'] is List) {
+      final mfList = (item['mandatory_fees'] as List).whereType<Map>().toList();
+      if (mfList.isNotEmpty) {
+        _additionalFeeLabelController.text = (mfList.first['title'] ?? mfList.first['label'] ?? '').toString();
+        _additionalFeeAmountController.text = '${mfList.first['price'] ?? mfList.first['amount'] ?? ''}';
+      }
+    } else {
+      _additionalFeeLabelController.text = (item['additional_fee_label'] ?? item['vendor_fee_label'] ?? '').toString();
+      final vAmt = item['additional_fee_amount'] ?? item['vendor_fee_amount'];
+      _additionalFeeAmountController.text = vAmt != null ? '$vAmt' : '';
+    }
     _slotInterval = double.tryParse('${item['slot_interval']}') ?? 1.0;
-    _additionalFeeLabelController.text = item['additional_fee_label'] ?? '';
-    _additionalFeeAmountController.text = item['additional_fee_amount'] != null ? '${item['additional_fee_amount']}' : '';
     _minBookingValueController.text = '${item['min_booking_value'] ?? item['_min_booking_value'] ?? ''}';
 
     final rawSlots = item['slots'] ?? item['_slots'];
@@ -390,9 +413,10 @@ class _ZipBizAddEditListingScreenState
     _slotsEnabled = item['slots_status'] == true || item['slots_status'] == 'on' || item['slots_status'] == '1';
     _slotLimit = int.tryParse('${item['slot_limit']}') ?? 5;
 
-    if (item['gallery'] is List) {
+    final rawGallery = item['gallery_urls'] ?? item['gallery'];
+    if (rawGallery is List) {
       _galleryImages.clear();
-      for (var img in (item['gallery'] as List)) {
+      for (var img in rawGallery) {
         if (img is String && img.isNotEmpty) {
           _galleryImages.add(img);
         } else if (img is Map && img['url'] != null) {
@@ -401,7 +425,19 @@ class _ZipBizAddEditListingScreenState
       }
     }
 
-    if (item['menu'] is List) {
+    if (item['service_items'] is List && (item['service_items'] as List).isNotEmpty) {
+      _menuServices.clear();
+      for (var elem in (item['service_items'] as List)) {
+        if (elem is Map) {
+          _menuServices.add({
+            'name': elem['name'] ?? '',
+            'price': '${elem['price'] ?? ''}',
+            'description': elem['description'] ?? '',
+            'bookable': true,
+          });
+        }
+      }
+    } else if (item['menu'] is List) {
       _menuServices.clear();
       for (var group in (item['menu'] as List)) {
         final elements = group['menu_elements'] ?? group['menu'];
@@ -418,9 +454,10 @@ class _ZipBizAddEditListingScreenState
       }
     }
 
-    if (item['faq'] is List) {
+    final rawFaqs = item['faqs'] ?? item['faq'];
+    if (rawFaqs is List) {
       _faqs.clear();
-      for (var f in (item['faq'] as List)) {
+      for (var f in rawFaqs) {
         if (f is Map) {
           _faqs.add({
             'question': f['question']?.toString() ?? '',
@@ -428,6 +465,9 @@ class _ZipBizAddEditListingScreenState
           });
         }
       }
+    }
+    if (item['show_faq'] != null) {
+      _faqEnabled = item['show_faq'] == true || item['show_faq'] == '1';
     }
 
     final showCouponsVal = item['show_coupons'] ?? item['_show_coupons'];
@@ -1168,23 +1208,25 @@ class _ZipBizAddEditListingScreenState
   // Step 1: Listing Type
   Widget _buildStep1Type() {
     final defaultTypes = [
-      {'id': 'service', 'title': 'Service Provider', 'desc': 'Home services, repairs, cleaning, plumbing, electricians, technicians', 'icon': Icons.build_circle},
-      {'id': 'rent', 'title': 'Rentals', 'desc': 'Properties, vehicles, tools, equipment, event venues', 'icon': Icons.home_work},
-      {'id': 'others', 'title': 'Others', 'desc': 'General businesses, retail shops, consultation, dining & events', 'icon': Icons.storefront},
+      {'id': 'doorstep', 'title': 'Doorstep Service', 'desc': 'Home services, repairs, cleaning, plumbing, electricians & technicians', 'icon': Icons.home_repair_service},
+      {'id': 'onsite', 'title': 'On Site Business', 'desc': 'Customers visit your venue: salon, clinic, studio, workshop & retail', 'icon': Icons.storefront},
     ];
 
     final types = _backendListingTypes.isNotEmpty
         ? _backendListingTypes.map((b) {
-            final id = b['id'] ?? b['slug'] ?? 'service';
-            final name = b['name'] ?? b['title'] ?? id.toString().toUpperCase();
-            final isRent = id == 'rent';
+            final rawId = (b['id'] ?? b['slug'] ?? 'doorstep').toString().toLowerCase();
+            final id = (rawId == 'onsite' || rawId == 'on-site' || rawId == 'rent') ? 'onsite' : 'doorstep';
+            final name = (id == 'onsite' && (b['name'] == null || b['name'].toString().toLowerCase().contains('rent')))
+                ? 'On Site Business'
+                : (b['name'] ?? b['title'] ?? (id == 'onsite' ? 'On Site Business' : 'Doorstep Service')).toString();
+            final isOnsite = id == 'onsite';
             return {
               'id': id,
               'title': name,
-              'desc': isRent
-                  ? 'Properties, vehicles, tools, equipment, event venues'
-                  : 'Home services, repairs, cleaning, plumbing, electricians, technicians',
-              'icon': isRent ? Icons.home_work : Icons.build_circle,
+              'desc': (b['desc'] ?? (isOnsite
+                  ? 'Customers visit your venue: salon, clinic, studio, workshop & retail'
+                  : 'Home services, repairs, cleaning, plumbing, electricians & technicians')).toString(),
+              'icon': isOnsite ? Icons.storefront : Icons.home_repair_service,
             };
           }).toList()
         : defaultTypes;
@@ -2019,7 +2061,7 @@ class _ZipBizAddEditListingScreenState
                   const SizedBox(width: 8),
                   Text(_selectedRegion, style: ZipBizTypography.bodySmall),
                   const SizedBox(width: 8),
-                  Text('• ${_listingType.toUpperCase()}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  Text('• ${_listingType == 'onsite' ? 'ON SITE BUSINESS' : 'DOORSTEP SERVICE'}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                 ],
               ),
               const Divider(height: 24),

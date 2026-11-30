@@ -133,6 +133,10 @@ class _ZipBizVendorDashboardScreenState
           _reviews = results[5] as List;
           _bookmarks = results[6] as Map<String, dynamic>;
           _coupons = results[7] as List;
+          if (_dashboardStats.containsKey('is_accepting_orders')) {
+            _isOnline = _dashboardStats['is_accepting_orders'] == true;
+            ZipBizBookingAvailability.isAcceptingNotifier.value = _isOnline;
+          }
           _isLoading = false;
         });
       }
@@ -333,7 +337,7 @@ class _ZipBizVendorDashboardScreenState
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Available Balance: ₹${_walletData["available_balance"] ?? _walletData["net_earnings"] ?? "0"}',
+                  'Available Balance: ₹${_walletData["available_balance"] ?? _walletData["wallet_balance"] ?? _walletData["net_earnings"] ?? "0"}',
                   style: const TextStyle(color: ZipBizColors.primaryContainer, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 14),
@@ -512,11 +516,6 @@ class _ZipBizVendorDashboardScreenState
         centerTitle: false,
         actions: [
           IconButton(
-            tooltip: 'Open Web Dashboard',
-            icon: const Icon(Icons.language, color: ZipBizColors.primaryContainer, size: 22),
-            onPressed: () => _openWebDashboard(user),
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh, color: Color(0xFF5A4136), size: 22),
             onPressed: _loadAllVendorData,
           ),
@@ -577,9 +576,29 @@ class _ZipBizVendorDashboardScreenState
                   Switch(
                     value: _isOnline,
                     activeColor: ZipBizColors.statusOpen,
-                    onChanged: (val) {
+                    onChanged: (val) async {
+                      if (user == null) return;
+                      final prev = _isOnline;
                       setState(() => _isOnline = val);
                       ZipBizBookingAvailability.isAcceptingNotifier.value = val;
+                      try {
+                        final serverState = await ZipBizApiService().toggleVendorAvailability(user: user, isAccepting: val);
+                        if (!mounted) return;
+                        setState(() => _isOnline = serverState);
+                        ZipBizBookingAvailability.isAcceptingNotifier.value = serverState;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(serverState ? 'Accepting new bookings across active businesses' : 'Bookings paused across all your businesses'),
+                            backgroundColor: serverState ? ZipBizColors.statusOpen : Colors.orange,
+                          ),
+                        );
+                        _loadAllVendorData();
+                      } catch (e) {
+                        if (mounted) setState(() => _isOnline = prev);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Could not update status: $e'), backgroundColor: Colors.red),
+                        );
+                      }
                     },
                   ),
                 ],
@@ -1640,16 +1659,17 @@ class _ZipBizVendorDashboardScreenState
               }
               Navigator.pop(ctx);
 
-              final isOnline = (job['payment_method']?.toString().toLowerCase() == 'razorpay' ||
-                                job['payment_method']?.toString().toLowerCase() == 'online' ||
-                                job['is_paid'] == true);
-              final price = job['price'] ?? '0';
+              final balanceDueVal = double.tryParse((job['balance_due'] ?? '0').toString()) ?? 0.0;
+              final isOnline = balanceDueVal <= 0 &&
+                  (job['is_paid'] == true ||
+                      (job['payment_status']?.toString().toLowerCase() == 'paid'));
+              final priceToCollect = balanceDueVal > 0 ? balanceDueVal.toStringAsFixed(0) : (job['price'] ?? '0').toString();
 
               _showPaymentConfirmationDialog(
                 jobId: effectiveId,
                 orderId: orderId,
                 isOnline: isOnline,
-                price: price.toString(),
+                price: priceToCollect,
                 otp: enteredOtp,
               );
             },
@@ -1960,7 +1980,7 @@ class _ZipBizVendorDashboardScreenState
                 _buildJobDetailRow(
                   Icons.payment,
                   'Payment Method',
-                  isOnline ? 'Razorpay Online' : 'Cash on Delivery (COD)',
+                  isOnline ? 'Pay Online' : 'Cash on Service',
                 ),
                 _buildJobDetailRow(
                   Icons.verified_outlined,
@@ -2084,11 +2104,14 @@ class _ZipBizVendorDashboardScreenState
   // TAB 4: WALLET & EARNINGS
   // -------------------------------------------------------------
   Widget _buildWalletTab() {
-    final gross = _walletData['gross_earnings'] ?? '0';
-    final commissionRate = _walletData['commission_rate'] ?? 20;
-    final commission = _walletData['platform_commission'] ?? _walletData['commission'] ?? '0';
-    final net = _walletData['net_earnings'] ?? '0';
-    final available = _walletData['available_balance'] ?? net;
+    final gross = _walletData['gross_earnings'] ?? 0;
+    final commissionRate = _walletData['effective_commission_rate'] ?? _walletData['commission_rate'] ?? _dashboardStats['commission_rate'] ?? 15;
+    final commission = _walletData['platform_commission'] ?? _walletData['commission'] ?? 0;
+    final net = _walletData['net_earnings'] ?? 0;
+    final cashCollected = _walletData['cash_collected'] ?? 0;
+    final onlineCollected = _walletData['online_collected'] ?? 0;
+    final available = _walletData['available_balance'] ?? _walletData['wallet_balance'] ?? net;
+    final orders = (_walletData['orders'] as List?) ?? [];
     final payouts = (_walletData['withdrawals'] as List?) ?? [];
 
     return Column(
@@ -2153,7 +2176,11 @@ class _ZipBizVendorDashboardScreenState
         ZipBizCard(
           child: Column(
             children: [
-              _buildWalletRow('Gross Booking Earnings', '₹$gross', false),
+              _buildWalletRow('Gross Booking Revenue', '₹$gross', false),
+              const Divider(),
+              _buildWalletRow('Cash Collected on Doorstep', '₹$cashCollected', false),
+              const Divider(),
+              _buildWalletRow('Online Payments Settled', '₹$onlineCollected', false),
               const Divider(),
               _buildWalletRow('Platform Commission ($commissionRate%)', '-₹$commission', true),
               const Divider(),
@@ -2161,6 +2188,41 @@ class _ZipBizVendorDashboardScreenState
             ],
           ),
         ),
+
+        if (orders.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Text('Order-by-Order Earnings', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17)),
+          const SizedBox(height: 8),
+          ...orders.take(15).map((ord) {
+            final ordTitle = (ord['listing_title'] ?? 'Service Order').toString();
+            final ordRef = (ord['order_ref'] ?? '#${ord['id']}').toString();
+            final ordRate = ord['commission_rate'] ?? commissionRate;
+            final ordComm = ord['commission_amount'] ?? 0;
+            final ordEarned = ord['vendor_earnings'] ?? 0;
+            final ordCash = double.tryParse('${ord['cash_collected'] ?? 0}') ?? 0.0;
+            return ZipBizCard(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('$ordRef • $ordTitle', style: ZipBizTypography.labelMedium),
+                        Text(
+                          '${ord['booking_date'] ?? ''} • Comm ($ordRate%): -₹$ordComm${ordCash > 0 ? ' • Cash Collected: ₹${ordCash.toStringAsFixed(0)}' : ''}',
+                          style: ZipBizTypography.bodySmall.copyWith(fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text('₹$ordEarned', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF2E7D32))),
+                ],
+              ),
+            );
+          }),
+        ],
 
         const SizedBox(height: 24),
         Text('Withdrawal History', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17)),
@@ -2300,13 +2362,17 @@ class _ZipBizVendorDashboardScreenState
           )
         else
           ..._vendorListings.map((item) {
-            final id = item['id'] as int;
-            final title = item['title'] ?? 'Listing';
-            final status = item['status'] ?? 'publish';
-            final views = item['views'] ?? 0;
-            final rating = item['rating'] ?? 5.0;
-            final img = item['featured_image']?.toString();
-            // Visiting fee removed as requested
+            final id = int.tryParse((item['id'] ?? '0').toString()) ?? 0;
+            final title = (item['title'] ?? 'Listing').toString();
+            final status = (item['status'] ?? 'active').toString().toLowerCase();
+            final isActiveStatus = status == 'active' || status == 'publish';
+            final views = item['views'] ?? item['impressions_count'] ?? 0;
+            final rating = item['rating'] ?? item['average_rating'] ?? 5.0;
+            final rawImg = item['featured_image_url'] ?? item['featured_image'] ?? '';
+            final img = ZipBizApiService().resolveMediaUrl(rawImg);
+            final bizOwnAccepting = item['is_accepting_orders'] != false;
+            final bizEffectiveOpen = _isOnline && bizOwnAccepting;
+            final hasMultipleBiz = _vendorListings.length > 1;
 
             return ZipBizCard(
               margin: const EdgeInsets.only(bottom: 12),
@@ -2322,7 +2388,7 @@ class _ZipBizVendorDashboardScreenState
                           width: 60,
                           height: 60,
                           color: ZipBizColors.surfaceContainer,
-                          child: (img != null && img.isNotEmpty)
+                          child: img.isNotEmpty
                               ? Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.business))
                               : const Icon(Icons.business, color: Colors.grey),
                         ),
@@ -2339,15 +2405,15 @@ class _ZipBizVendorDashboardScreenState
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: status == 'publish' ? ZipBizColors.statusOpen.withOpacity(0.15) : Colors.orange.withOpacity(0.15),
+                                    color: isActiveStatus ? ZipBizColors.statusOpen.withOpacity(0.15) : Colors.orange.withOpacity(0.15),
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    status == 'publish' ? 'Active' : 'Pending',
+                                    isActiveStatus ? 'Active' : (status == 'rejected' ? 'Rejected' : 'Pending Review'),
                                     style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.bold,
-                                      color: status == 'publish' ? ZipBizColors.statusOpen : Colors.orange,
+                                      color: isActiveStatus ? ZipBizColors.statusOpen : Colors.orange,
                                     ),
                                   ),
                                 ),
@@ -2367,6 +2433,56 @@ class _ZipBizVendorDashboardScreenState
                       ),
                     ],
                   ),
+                  if (hasMultipleBiz || !bizEffectiveOpen) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: bizEffectiveOpen ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            !_isOnline
+                                ? 'Paused (Main toggle OFF)'
+                                : (bizOwnAccepting ? 'Accepting Bookings' : 'Business Paused'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: bizEffectiveOpen ? const Color(0xFF166534) : const Color(0xFF991B1B),
+                            ),
+                          ),
+                          if (hasMultipleBiz)
+                            Switch(
+                              value: bizEffectiveOpen,
+                              activeColor: ZipBizColors.statusOpen,
+                              onChanged: !_isOnline
+                                  ? null
+                                  : (val) async {
+                                      final user = Provider.of<UserModel>(context, listen: false).user;
+                                      if (user == null || id <= 0) return;
+                                      try {
+                                        await ZipBizApiService().toggleListingAvailability(
+                                          user: user,
+                                          listingId: id,
+                                          isAccepting: val,
+                                        );
+                                        _loadAllVendorData();
+                                      } catch (e) {
+                                        if (mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+                                          );
+                                        }
+                                      }
+                                    },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const Divider(height: 20),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
@@ -2555,7 +2671,7 @@ class _ZipBizVendorDashboardScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          type == 'percent' ? '$amount% Discount' : '₹$amount Flat Off',
+                          (type == 'percent' || type == 'percentage') ? '$amount% Discount' : '₹$amount Flat Off',
                           style: ZipBizTypography.labelLarge,
                         ),
                         const Text('Valid on all your services', style: TextStyle(fontSize: 11, color: Colors.grey)),

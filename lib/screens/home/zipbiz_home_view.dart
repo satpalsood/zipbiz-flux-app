@@ -637,39 +637,26 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 ),
               ),
               const SizedBox(width: 8),
-              SizedBox(
-                height: 42,
-                child: ElevatedButton(
-                  onPressed: () => _navigateToSearch(),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF6B00),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              Material(
+                color: const Color(0xFFFF6B00),
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  onTap: () => _navigateToSearch(),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
                     alignment: Alignment.center,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Icon(Icons.search, size: 16),
-                      SizedBox(width: 4),
-                      Text(
-                        'Search',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          height: 1.0,
-                        ),
+                    child: const Text(
+                      'Search',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        height: 1.0,
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -2368,10 +2355,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 ),
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                height: 38,
-                child: ElevatedButton(
-                  onPressed: () {
+              Material(
+                color: const Color(0xFFFF6B00),
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -2382,29 +2371,20 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                       ),
                     );
                   },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF6B00),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  child: Container(
+                    height: 38,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     alignment: Alignment.center,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Text(
-                        'Start Now',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, height: 1.0),
+                    child: const Text(
+                      'Start Now',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        height: 1.0,
                       ),
-                      SizedBox(width: 6),
-                      Icon(Icons.arrow_forward, size: 14),
-                    ],
+                    ),
                   ),
                 ),
               ),

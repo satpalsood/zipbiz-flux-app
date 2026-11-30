@@ -479,39 +479,26 @@ class _ZipBizServicesDirectoryScreenState
                             ),
                           ),
                           const SizedBox(width: 8),
-                          SizedBox(
-                            height: 42,
-                            child: ElevatedButton(
-                              onPressed: _loadServices,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFF6B00),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(horizontal: 14),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          Material(
+                            color: const Color(0xFFFF6B00),
+                            borderRadius: BorderRadius.circular(10),
+                            child: InkWell(
+                              onTap: _loadServices,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                height: 42,
+                                padding: const EdgeInsets.symmetric(horizontal: 18),
                                 alignment: Alignment.center,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.search, size: 16),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Search',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                      height: 1.0,
-                                    ),
+                                child: const Text(
+                                  'Search',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.0,
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
@@ -803,7 +790,7 @@ class _ZipBizServicesDirectoryScreenState
   // ZOMATO / SWIGGY STYLE LIST CARD
   // =========================================================
   Widget _buildZomatoStyleListCard(Product product) {
-    bool isAccepting = ZipBizBookingAvailability.isAcceptingNotifier.value;
+    bool isAccepting = true;
     for (final m in product.metaData) {
       final k = (m['key'] ?? '').toString();
       final v = m['value'];
@@ -900,8 +887,10 @@ class _ZipBizServicesDirectoryScreenState
           ),
         ],
       ),
-      child: Material(
-        color: Colors.transparent,
+      child: Opacity(
+        opacity: isAccepting ? 1.0 : 0.62,
+        child: Material(
+        color: isAccepting ? Colors.transparent : Colors.grey.shade100,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -1166,6 +1155,7 @@ class _ZipBizServicesDirectoryScreenState
             ),
           ),
         ),
+      ),
       ),
     );
   }

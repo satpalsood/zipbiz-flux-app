@@ -41,6 +41,12 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   bool _isLoadingSlots = false;
   bool _isProcessingBooking = false;
   String _paymentMethod = 'razorpay'; // 'razorpay' or 'cod'
+  String _onlinePaymentMode = 'full_payment'; // 'full_payment' or 'partial_payment'
+  bool _enableCod = true;
+  bool _enableFull = true;
+  bool _enablePartial = true;
+  double _partialPercentage = 25.0;
+  List<Map<String, dynamic>> _adminFeesConfig = [];
 
   // Address Controllers
   final TextEditingController _houseController = TextEditingController();
@@ -96,6 +102,36 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
       }
     }
     return 0.0;
+  }
+
+  List<Map<String, dynamic>> get _computedAdminFees {
+    final out = <Map<String, dynamic>>[];
+    for (final fee in _adminFeesConfig) {
+      final label = (fee['label'] ?? fee['title'] ?? 'Platform Fee').toString().trim();
+      final val = double.tryParse('${fee['value'] ?? fee['amount'] ?? 0}') ?? 0.0;
+      final type = (fee['type'] ?? 'fixed').toString().toLowerCase();
+      final amount = (fee.containsKey('amount') && fee['value'] == null)
+          ? val
+          : (type == 'percentage' ? (widget.totalPrice * (val / 100.0)) : val);
+      if (label.isNotEmpty && amount > 0) {
+        out.add({'label': label, 'amount': amount});
+      }
+    }
+    return out;
+  }
+
+  double get _adminFeesTotal =>
+      _computedAdminFees.fold(0.0, (sum, f) => sum + (double.tryParse('${f['amount'] ?? 0}') ?? 0.0));
+
+  double get _grandTotal =>
+      (widget.totalPrice + _mandatoryFeesTotal + _adminFeesTotal - _couponDiscount).clamp(0.0, double.infinity);
+
+  double get _payableNow {
+    if (_paymentMethod == 'cod') return 0.0;
+    if (_onlinePaymentMode == 'partial_payment') {
+      return _grandTotal * (_partialPercentage / 100.0);
+    }
+    return _grandTotal;
   }
   List<Map<String, dynamic>> _availableSlots = [];
   List<Map<String, dynamic>> _savedAddresses = [];
@@ -237,10 +273,67 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     _selectedDate = DateTime.now();
     _selectedTimeSlot = _computedSlots.first;
     _initRazorpay();
+    _loadFeesAndPaymentSettings();
     _prefillUser();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadAvailability();
     });
+  }
+
+  void _applyPaymentSettingsMap(Map<String, dynamic> ps) {
+    if (ps.containsKey('enable_cod')) _enableCod = ps['enable_cod'] == true;
+    if (ps.containsKey('enable_full')) _enableFull = ps['enable_full'] == true;
+    if (ps.containsKey('enable_partial')) _enablePartial = ps['enable_partial'] == true;
+    if (ps.containsKey('partial_percentage')) {
+      final p = double.tryParse('${ps['partial_percentage']}');
+      if (p != null && p > 0) _partialPercentage = p;
+    }
+    if (!_enableFull && _enablePartial) {
+      _onlinePaymentMode = 'partial_payment';
+    } else if (_enableFull && !_enablePartial) {
+      _onlinePaymentMode = 'full_payment';
+    }
+    if (!_enableFull && !_enablePartial && _enableCod) {
+      _paymentMethod = 'cod';
+    } else if (!_enableCod && (_enableFull || _enablePartial)) {
+      _paymentMethod = 'razorpay';
+    }
+  }
+
+  Future<void> _loadFeesAndPaymentSettings() async {
+    for (final m in widget.product.metaData) {
+      if (m['key'] == '_admin_fees') {
+        try {
+          final parsed = m['value'] is String ? jsonDecode(m['value']) : m['value'];
+          if (parsed is List) {
+            _adminFeesConfig = parsed.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+          }
+        } catch (_) {}
+      }
+      if (m['key'] == '_payment_settings') {
+        try {
+          final parsed = m['value'] is String ? jsonDecode(m['value']) : m['value'];
+          if (parsed is Map) {
+            _applyPaymentSettingsMap(Map<String, dynamic>.from(parsed));
+          }
+        } catch (_) {}
+      }
+    }
+    try {
+      final cfg = await ZipBizApiService().getPlatformConfig();
+      if (!mounted || cfg.isEmpty) return;
+      setState(() {
+        if (cfg['platform_fees'] is List) {
+          _adminFeesConfig = (cfg['platform_fees'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        if (cfg['payment_settings'] is Map) {
+          _applyPaymentSettingsMap(Map<String, dynamic>.from(cfg['payment_settings']));
+        }
+      });
+    } catch (_) {}
   }
 
   void _prefillUser() async {
@@ -384,7 +477,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
         address: addressMap,
         notes: _notesController.text.trim(),
         paymentMethod: _paymentMethod,
-        paymentMode: _paymentMethod == 'razorpay' ? 'full_payment' : 'pay_after_service',
+        paymentMode: _paymentMethod == 'razorpay' ? _onlinePaymentMode : 'pay_after_service',
         couponCode: _appliedCouponCode,
         saveNewAddress: _saveNewAddress && (_selectedSavedAddressId == null || _selectedSavedAddressId == '__new__'),
       );
@@ -423,8 +516,21 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
               title: const Text('Complete Online Payment'),
               content: Text('Confirm online payment of ₹${(amountPaise / 100).toStringAsFixed(0)} for Booking #$bookingId?'),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(pCtx, false), child: const Text('Cancel')),
-                ElevatedButton(onPressed: () => Navigator.pop(pCtx, true), child: const Text('Pay & Confirm')),
+                TextButton(
+                  onPressed: () => Navigator.pop(pCtx, false),
+                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF5A4136), fontWeight: FontWeight.w600)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: ZipBizColors.primaryContainer,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => Navigator.pop(pCtx, true),
+                  child: const Text('Pay & Confirm', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
               ],
             ),
           );
@@ -528,7 +634,10 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
         : (customFeeLabelMeta['value']?.toString().isNotEmpty == true
             ? customFeeLabelMeta['value'].toString()
             : 'Service & Handling Fee');
-    final grandTotal = widget.totalPrice + customFee;
+    final adminFees = _computedAdminFees;
+    final grandTotal = _grandTotal;
+    final payableNow = _payableNow;
+    final balanceLater = (grandTotal - payableNow).clamp(0.0, double.infinity);
 
     return Scaffold(
       backgroundColor: ZipBizColors.surface,
@@ -970,60 +1079,111 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Column(
                       children: [
-                        ZipBizCard(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          color: (_paymentMethod == 'razorpay') ? ZipBizColors.primaryFixed.withOpacity(0.2) : Colors.white,
-                          border: Border.all(
-                            color: (_paymentMethod == 'razorpay') ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
-                          ),
-                          onTap: () => setState(() => _paymentMethod = 'razorpay'),
-                          child: Row(
-                            children: [
-                              Radio<String>(
-                                value: 'razorpay',
-                                groupValue: _paymentMethod,
-                                activeColor: ZipBizColors.primaryContainer,
-                                onChanged: (val) => setState(() => _paymentMethod = val!),
-                              ),
-                              const Icon(Icons.credit_card, color: ZipBizColors.primaryContainer),
-                              const SizedBox(width: 10),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Pay Online via Razorpay', style: ZipBizTypography.labelLarge),
-                                  Text('UPI, Cards, Netbanking (100% Secure)', style: ZipBizTypography.bodySmall),
+                        if (_enableFull || _enablePartial)
+                          ZipBizCard(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            color: (_paymentMethod == 'razorpay') ? ZipBizColors.primaryFixed.withOpacity(0.2) : Colors.white,
+                            border: Border.all(
+                              color: (_paymentMethod == 'razorpay') ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
+                            ),
+                            onTap: () => setState(() => _paymentMethod = 'razorpay'),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Radio<String>(
+                                      value: 'razorpay',
+                                      groupValue: _paymentMethod,
+                                      activeColor: ZipBizColors.primaryContainer,
+                                      onChanged: (val) => setState(() => _paymentMethod = val!),
+                                    ),
+                                    const Icon(Icons.credit_card, color: ZipBizColors.primaryContainer),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('Pay Online', style: ZipBizTypography.labelLarge),
+                                          Text('UPI, Cards, Netbanking (100% Secure)', style: ZipBizTypography.bodySmall),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_paymentMethod == 'razorpay' && (_enableFull || _enablePartial)) ...[
+                                  const Divider(height: 14),
+                                  if (_enableFull)
+                                    InkWell(
+                                      onTap: () => setState(() => _onlinePaymentMode = 'full_payment'),
+                                      child: Row(
+                                        children: [
+                                          Radio<String>(
+                                            value: 'full_payment',
+                                            groupValue: _onlinePaymentMode,
+                                            activeColor: ZipBizColors.primaryContainer,
+                                            onChanged: (val) => setState(() => _onlinePaymentMode = val!),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              'Full Payment (₹${grandTotal.toStringAsFixed(0)} now)',
+                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (_enablePartial)
+                                    InkWell(
+                                      onTap: () => setState(() => _onlinePaymentMode = 'partial_payment'),
+                                      child: Row(
+                                        children: [
+                                          Radio<String>(
+                                            value: 'partial_payment',
+                                            groupValue: _onlinePaymentMode,
+                                            activeColor: ZipBizColors.primaryContainer,
+                                            onChanged: (val) => setState(() => _onlinePaymentMode = val!),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              'Partial Advance (${_partialPercentage.toStringAsFixed(0)}% now: ₹${(grandTotal * (_partialPercentage / 100.0)).toStringAsFixed(0)}, rest on service)',
+                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                 ],
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        ZipBizCard(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          color: (_paymentMethod == 'cod') ? ZipBizColors.primaryFixed.withOpacity(0.2) : Colors.white,
-                          border: Border.all(
-                            color: (_paymentMethod == 'cod') ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
+                        if (_enableCod)
+                          ZipBizCard(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            color: (_paymentMethod == 'cod') ? ZipBizColors.primaryFixed.withOpacity(0.2) : Colors.white,
+                            border: Border.all(
+                              color: (_paymentMethod == 'cod') ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
+                            ),
+                            onTap: () => setState(() => _paymentMethod = 'cod'),
+                            child: Row(
+                              children: [
+                                Radio<String>(
+                                  value: 'cod',
+                                  groupValue: _paymentMethod,
+                                  activeColor: ZipBizColors.primaryContainer,
+                                  onChanged: (val) => setState(() => _paymentMethod = val!),
+                                ),
+                                const Icon(Icons.payments_outlined, color: ZipBizColors.secondary),
+                                const SizedBox(width: 10),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Cash on Service', style: ZipBizTypography.labelLarge),
+                                    Text('Pay after technician completes the job', style: ZipBizTypography.bodySmall),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                          onTap: () => setState(() => _paymentMethod = 'cod'),
-                          child: Row(
-                            children: [
-                              Radio<String>(
-                                value: 'cod',
-                                groupValue: _paymentMethod,
-                                activeColor: ZipBizColors.primaryContainer,
-                                onChanged: (val) => setState(() => _paymentMethod = val!),
-                              ),
-                              const Icon(Icons.payments_outlined, color: ZipBizColors.secondary),
-                              const SizedBox(width: 10),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Cash on Service', style: ZipBizTypography.labelLarge),
-                                  Text('Pay after technician completes the job', style: ZipBizTypography.bodySmall),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -1066,6 +1226,27 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                               ],
                             ),
                           ],
+                          ...adminFees.map((af) => Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text((af['label'] ?? 'Platform Fee').toString(), style: ZipBizTypography.bodySmall),
+                                Text('₹${(double.tryParse('${af['amount'] ?? 0}') ?? 0.0).toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
+                              ],
+                            ),
+                          )),
+                          if (_couponDiscount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text('Coupon Discount', style: ZipBizTypography.bodySmall.copyWith(color: Colors.green.shade700)),
+                                  Text('-₹${_couponDiscount.toStringAsFixed(0)}', style: ZipBizTypography.labelLarge.copyWith(color: Colors.green.shade700)),
+                                ],
+                              ),
+                            ),
                           const Divider(height: 16),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1074,6 +1255,24 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                               Text('₹${grandTotal.toStringAsFixed(0)}', style: ZipBizTypography.headlineSmall.copyWith(color: ZipBizColors.primary, fontWeight: FontWeight.bold)),
                             ],
                           ),
+                          if (_paymentMethod == 'razorpay' && _onlinePaymentMode == 'partial_payment') ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Payable Online Now (${_partialPercentage.toStringAsFixed(0)}%)', style: ZipBizTypography.bodySmall.copyWith(color: ZipBizColors.primaryContainer, fontWeight: FontWeight.w700)),
+                                Text('₹${payableNow.toStringAsFixed(0)}', style: ZipBizTypography.labelLarge.copyWith(color: ZipBizColors.primaryContainer)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Balance Due on Service', style: ZipBizTypography.bodySmall),
+                                Text('₹${balanceLater.toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1112,7 +1311,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                       text: (_currentStep == 2)
                           ? 'Continue to Address & Payment'
                           : (_paymentMethod == 'razorpay')
-                              ? 'Pay ₹${grandTotal.toStringAsFixed(0)} Online'
+                              ? 'Pay ₹${payableNow.toStringAsFixed(0)} Online'
                               : 'Confirm Booking (Pay on Service)',
                       isLoading: _isProcessingBooking,
                       onPressed: () {

@@ -383,8 +383,10 @@ class _ZipBizBookingsDashboardScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(booking.title ?? 'Service Booking', style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
-                      if ((booking.vendorName ?? '').isNotEmpty)
-                        Text('Partner: ${booking.vendorName}', style: ZipBizTypography.bodySmall.copyWith(fontSize: 11.5, color: Colors.grey.shade700)),
+                      if (booking.isVendorConfirmed && (booking.vendorName ?? '').isNotEmpty)
+                        Text('Partner: ${booking.vendorName}', style: ZipBizTypography.bodySmall.copyWith(fontSize: 11.5, color: Colors.grey.shade700))
+                      else if (isWaiting)
+                        Text('Partner details unlock after confirmation', style: ZipBizTypography.bodySmall.copyWith(fontSize: 11, color: Colors.grey.shade500, fontStyle: FontStyle.italic)),
                       const SizedBox(height: 3),
                       Row(
                         children: [
@@ -440,13 +442,13 @@ class _ZipBizBookingsDashboardScreenState
             ),
             const SizedBox(height: 12),
 
-            // Action Buttons: View OTP & Details, Cancel / Modify
+            // Action Buttons
             Row(
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
-                    icon: const Icon(Icons.key, size: 15),
-                    label: const Text('View OTP & Details', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    icon: Icon((isCompleted || isCancelled) ? Icons.receipt_long : Icons.key, size: 15),
+                    label: Text((isCompleted || isCancelled) ? 'View Details' : 'View OTP & Details', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: ZipBizColors.primaryContainer,
                       foregroundColor: Colors.white,
@@ -456,7 +458,7 @@ class _ZipBizBookingsDashboardScreenState
                     onPressed: () => _showBookingDetailsDialog(booking),
                   ),
                 ),
-                if (!isCancelled) ...[
+                if (!isCompleted && !isCancelled) ...[
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton(
@@ -490,6 +492,7 @@ class _ZipBizBookingsDashboardScreenState
         : '----';
 
     final status = (booking.status ?? 'pending').toUpperCase();
+    final isFinalized = status.contains('COMPLET') || status.contains('FINISH') || status.contains('CANCEL') || status.contains('REJECT');
     final paySt = (booking.orderStatus ?? '').toLowerCase();
     final isPaid = paySt == 'paid' || (booking.balanceDue <= 0 && booking.advancePaid > 0);
     final outstanding = booking.balanceDue > 0 ? booking.balanceDue : booking.totalPrice;
@@ -550,7 +553,8 @@ class _ZipBizBookingsDashboardScreenState
                 ),
                 const SizedBox(height: 16),
 
-                // OTP Verification Box (Prominent)
+                // OTP Verification Box (hidden for completed & cancelled bookings)
+                if (!isFinalized)
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -645,7 +649,7 @@ class _ZipBizBookingsDashboardScreenState
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                if (!isFinalized) const SizedBox(height: 16),
 
                 // Appointment & Schedule Section
                 Text('APPOINTMENT DETAILS', style: ZipBizTypography.labelSmall.copyWith(letterSpacing: 1.1, color: Colors.grey.shade600)),
@@ -653,8 +657,10 @@ class _ZipBizBookingsDashboardScreenState
                 _buildDetailRow(Icons.calendar_today, 'Date', dateStr),
                 _buildDetailRow(Icons.access_time, 'Timing', timingStr),
                 _buildDetailRow(Icons.hourglass_bottom, 'Duration / Hours', hoursStr),
-                if ((booking.vendorName ?? '').isNotEmpty)
-                  _buildDetailRow(Icons.storefront, 'Service Partner', '${booking.vendorName}${(booking.vendorPhone ?? '').isNotEmpty ? " (${booking.vendorPhone})" : ""}'),
+                if (booking.isVendorConfirmed && (booking.vendorName ?? '').isNotEmpty)
+                  _buildDetailRow(Icons.storefront, 'Service Partner', '${booking.vendorName}${(booking.vendorPhone ?? '').isNotEmpty ? " (${booking.vendorPhone})" : ""}')
+                else if (!isFinalized)
+                  _buildDetailRow(Icons.lock_clock, 'Service Partner', 'Details shared once confirmed'),
                 _buildDetailRow(Icons.location_on_outlined, 'Service Address', addressStr),
                 const Divider(height: 24),
 
@@ -685,7 +691,7 @@ class _ZipBizBookingsDashboardScreenState
                 _buildDetailRow(
                   Icons.payment,
                   'Payment Method',
-                  (booking.paymentMethod?.toLowerCase() == 'razorpay') ? 'Razorpay Online' : 'Cash on Service (COD)',
+                  (booking.paymentMethod?.toLowerCase() == 'razorpay') ? 'Pay Online' : 'Cash on Service',
                 ),
                 _buildDetailRow(
                   Icons.verified_outlined,
@@ -695,9 +701,21 @@ class _ZipBizBookingsDashboardScreenState
                 ),
                 if (booking.servicesSubtotal > 0)
                   _buildDetailRow(Icons.design_services, 'Services Subtotal', '₹${booking.servicesSubtotal.toStringAsFixed(0)}'),
-                if (booking.vendorFee > 0)
-                  _buildDetailRow(Icons.receipt_long, 'Mandatory Partner Fee', '₹${booking.vendorFee.toStringAsFixed(0)}'),
-                if (booking.platformFee > 0)
+                if (booking.vendorFees.isNotEmpty)
+                  ...booking.vendorFees.map((vf) {
+                    final amt = double.tryParse('${vf['price'] ?? vf['amount'] ?? 0}') ?? 0.0;
+                    final title = (vf['title'] ?? vf['label'] ?? 'Partner Fee').toString();
+                    return amt > 0 ? _buildDetailRow(Icons.receipt_long, title, '₹${amt.toStringAsFixed(0)}') : const SizedBox.shrink();
+                  })
+                else if (booking.vendorFee > 0)
+                  _buildDetailRow(Icons.receipt_long, 'Visiting Fee', '₹${booking.vendorFee.toStringAsFixed(0)}'),
+                if (booking.adminFees.isNotEmpty)
+                  ...booking.adminFees.map((af) {
+                    final amt = double.tryParse('${af['amount'] ?? af['value'] ?? 0}') ?? 0.0;
+                    final label = (af['label'] ?? af['title'] ?? 'Platform Fee').toString();
+                    return amt > 0 ? _buildDetailRow(Icons.account_balance, label, '₹${amt.toStringAsFixed(0)}') : const SizedBox.shrink();
+                  })
+                else if (booking.platformFee > 0)
                   _buildDetailRow(Icons.account_balance, 'Platform Fee', '₹${booking.platformFee.toStringAsFixed(0)}'),
                 if (booking.discountAmount > 0)
                   _buildDetailRow(Icons.local_offer, 'Discount', '-₹${booking.discountAmount.toStringAsFixed(0)}', valueColor: Colors.green.shade700),
@@ -727,7 +745,7 @@ class _ZipBizBookingsDashboardScreenState
                         child: const Text('Close'),
                       ),
                     ),
-                    if (!isPaid && !status.contains('CANCEL') && !status.contains('REJECT')) ...[
+                    if (!isPaid && !isFinalized) ...[
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton(
@@ -745,7 +763,7 @@ class _ZipBizBookingsDashboardScreenState
                         ),
                       ),
                     ],
-                    if (!status.contains('CANCEL') && !status.contains('REJECT')) ...[
+                    if (!isFinalized) ...[
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton(
@@ -818,8 +836,21 @@ class _ZipBizBookingsDashboardScreenState
             title: const Text('Complete Online Payment'),
             content: Text('Confirm payment for Booking #$bId?'),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(pCtx, false), child: const Text('Cancel')),
-              ElevatedButton(onPressed: () => Navigator.pop(pCtx, true), child: const Text('Pay Now')),
+              TextButton(
+                onPressed: () => Navigator.pop(pCtx, false),
+                child: const Text('Cancel', style: TextStyle(color: Color(0xFF5A4136), fontWeight: FontWeight.w600)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: ZipBizColors.primaryContainer,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  minimumSize: Size.zero,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                onPressed: () => Navigator.pop(pCtx, true),
+                child: const Text('Pay Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              ),
             ],
           ),
         );

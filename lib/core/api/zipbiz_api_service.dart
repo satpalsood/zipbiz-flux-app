@@ -126,11 +126,19 @@ class ZipBizApiService {
 
     final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
     final showFaq = item['show_faq'] != false && item['show_faqs'] != false;
+    final isAccepting = item['effective_accepting_orders'] != false && item['is_accepting_orders'] != false;
     final metaData = <Map<String, dynamic>>[
       {'key': '_friendly_address', 'value': friendlyAddr},
       {'key': '_logo_url', 'value': logoUrl},
       {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
       {'key': '_min_booking_value', 'value': minBookingVal.toString()},
+      {'key': '_booking_status', 'value': isAccepting ? 'on' : 'off'},
+      if (item['vendor'] is Map && item['vendor']['id'] != null)
+        {'key': '_vendor_id', 'value': item['vendor']['id'].toString()},
+      if (item['admin_fees'] != null)
+        {'key': '_admin_fees', 'value': jsonEncode(item['admin_fees'])},
+      if (item['payment_settings'] != null)
+        {'key': '_payment_settings', 'value': jsonEncode(item['payment_settings'])},
       if ((item['tagline'] ?? '').toString().isNotEmpty)
         {'key': '_tagline', 'value': item['tagline'].toString()},
       if (item['badges'] != null)
@@ -237,6 +245,20 @@ class ZipBizApiService {
       }).toList();
     }
     return [];
+  }
+
+  /// Fetch Admin-configured Platform Fees & Payment Settings from /api/v1/home-config
+  Future<Map<String, dynamic>> getPlatformConfig() async {
+    try {
+      final uri = Uri.parse('$_baseUrl/home-config');
+      final response = await http.get(uri, headers: {'Accept': 'application/json'});
+      if (response.statusCode == 200) {
+        final decoded = _safeJsonDecode(response);
+        final data = decoded['data'] is Map ? Map<String, dynamic>.from(decoded['data']) : <String, dynamic>{};
+        return data;
+      }
+    } catch (_) {}
+    return {};
   }
 
   /// Fetch Admin-configured Home Slideshow Banners & Exclusive Offers
@@ -822,6 +844,47 @@ class ZipBizApiService {
     }
   }
 
+  /// Vendor: Toggle master availability across all businesses
+  Future<bool> toggleVendorAvailability({
+    required User user,
+    bool? isAccepting,
+  }) async {
+    final url = Uri.parse('$_baseUrl/vendor/toggle-availability');
+    final response = await http.post(
+      url,
+      headers: _getHeaders(user),
+      body: jsonEncode({
+        if (isAccepting != null) 'is_accepting_orders': isAccepting,
+      }),
+    );
+    final data = _safeJsonDecode(response);
+    if (response.statusCode == 200 && data['success'] == true) {
+      return data['is_accepting_orders'] == true;
+    }
+    throw Exception(data['message'] ?? 'Failed to update availability');
+  }
+
+  /// Vendor: Toggle individual business listing availability
+  Future<bool> toggleListingAvailability({
+    required User user,
+    required int listingId,
+    bool? isAccepting,
+  }) async {
+    final url = Uri.parse('$_baseUrl/vendor/listings/$listingId/toggle-availability');
+    final response = await http.post(
+      url,
+      headers: _getHeaders(user),
+      body: jsonEncode({
+        if (isAccepting != null) 'is_accepting_orders': isAccepting,
+      }),
+    );
+    final data = _safeJsonDecode(response);
+    if (response.statusCode == 200 && data['success'] == true) {
+      return data['is_accepting_orders'] == true;
+    }
+    throw Exception(data['message'] ?? 'Failed to update listing availability');
+  }
+
   /// Vendor: Get all listings created by vendor
   Future<List<dynamic>> getVendorListings({
     required User user,
@@ -831,10 +894,15 @@ class ZipBizApiService {
   }) async {
     final url = Uri.parse('$_baseUrl/vendor/listings?page=$page&per_page=$perPage&status=$status');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      return (data['data'] as List?) ?? [];
+      final rawData = data['data'];
+      if (rawData is List) return rawData;
+      if (rawData is Map && rawData['listings'] is List) {
+        return rawData['listings'] as List;
+      }
+      return [];
     } else {
       throw Exception(data['message'] ?? 'Failed to load vendor listings');
     }
@@ -1131,8 +1199,8 @@ class ZipBizApiService {
     } catch (_) {}
     return {
       'listing_types': [
-        {'id': 'service', 'name': 'Service'},
-        {'id': 'rent', 'name': 'Rent'},
+        {'id': 'doorstep', 'name': 'Doorstep Service'},
+        {'id': 'onsite', 'name': 'On Site Business'},
       ],
       'commission_rate': 15.0,
       'approval_status': 'pending',

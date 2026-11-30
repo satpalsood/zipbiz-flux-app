@@ -30,6 +30,10 @@ class ListingBooking {
   String? invoiceUrl;
   String? couponCode;
   String? cancellationReason;
+  bool isVendorConfirmed = false;
+  bool canCancel = true;
+  List<Map<String, dynamic>> adminFees = [];
+  List<Map<String, dynamic>> vendorFees = [];
   double servicesSubtotal = 0.0;
   double vendorFee = 0.0;
   double platformFee = 0.0;
@@ -64,6 +68,8 @@ class ListingBooking {
       this.invoiceUrl,
       this.couponCode,
       this.cancellationReason,
+      this.isVendorConfirmed = false,
+      this.canCancel = true,
       this.servicesSubtotal = 0.0,
       this.vendorFee = 0.0,
       this.platformFee = 0.0,
@@ -112,10 +118,32 @@ class ListingBooking {
     discountAmount = double.tryParse((json['discount_amount'] ?? '0').toString()) ?? 0.0;
     advancePaid = double.tryParse((json['advance_paid'] ?? '0').toString()) ?? 0.0;
     balanceDue = double.tryParse((json['balance_due'] ?? '0').toString()) ?? 0.0;
+    if (json['services_subtotal'] != null) {
+      servicesSubtotal = double.tryParse(json['services_subtotal'].toString()) ?? 0.0;
+    }
+
+    final rawAdminFees = json['admin_fees'] ?? json['platform_fee_breakdown'];
+    if (rawAdminFees is List) {
+      adminFees = rawAdminFees.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    final rawVendorFees = json['vendor_fees'] ?? json['vendor_fee_breakdown'];
+    if (rawVendorFees is List) {
+      vendorFees = rawVendorFees.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+
+    final stLower = (status ?? '').toLowerCase();
+    isVendorConfirmed = json['is_vendor_confirmed'] == true ||
+        stLower == 'accepted' ||
+        stLower == 'approved' ||
+        stLower == 'confirmed' ||
+        stLower == 'in_progress' ||
+        stLower == 'completed';
+    canCancel = json['can_cancel'] == true ||
+        (json['can_cancel'] == null && !stLower.contains('complete') && !stLower.contains('cancel') && !stLower.contains('reject'));
 
     final vendorMap = json['vendor'] is Map ? Map<String, dynamic>.from(json['vendor']) : null;
-    vendorName = vendorMap?['name']?.toString() ?? json['vendor_name']?.toString();
-    vendorPhone = vendorMap?['phone']?.toString() ?? json['vendor_phone']?.toString();
+    vendorName = isVendorConfirmed ? (vendorMap?['name']?.toString() ?? json['vendor_name']?.toString()) : null;
+    vendorPhone = isVendorConfirmed ? (vendorMap?['phone']?.toString() ?? json['vendor_phone']?.toString()) : null;
     customerPhone = json['customer_phone']?.toString();
 
     Map commentJson = {};

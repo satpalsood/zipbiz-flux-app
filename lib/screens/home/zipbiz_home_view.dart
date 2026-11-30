@@ -78,7 +78,8 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   void _startBannerAutoPlay() {
     _bannerTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
       if (_bannerController.hasClients) {
-        final nextPage = (_currentBannerIndex + 1) % 3;
+        final totalSlides = _appSlides.isNotEmpty ? _appSlides.length : 1;
+        final nextPage = (_currentBannerIndex + 1) % totalSlides;
         _bannerController.animateToPage(
           nextPage,
           duration: const Duration(milliseconds: 400),
@@ -317,8 +318,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         'subtitle': 'Certified jet pump service & gas recharge',
         'cta': 'Book Now',
         'ctaIcon': Icons.arrow_forward,
-        'image':
-            'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&q=80',
+        'image': '',
         'gradient': [
           Colors.black.withOpacity(0.85),
           Colors.black.withOpacity(0.4),
@@ -333,8 +333,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         'subtitle': 'Background verified staff with 100% safety',
         'cta': 'Explore Packages',
         'ctaIcon': Icons.arrow_forward,
-        'image':
-            'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800&q=80',
+        'image': '',
         'gradient': [
           const Color(0xFF4F3287).withOpacity(0.9),
           const Color(0xFF4F3287).withOpacity(0.5),
@@ -349,8 +348,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
         'subtitle': 'Electricians & Plumbers right at doorstep',
         'cta': 'Get Help Now',
         'ctaIcon': Icons.bolt,
-        'image':
-            'https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=800&q=80',
+        'image': '',
         'gradient': [
           const Color(0xFF003357).withOpacity(0.9),
           const Color(0xFF003357).withOpacity(0.55),
@@ -404,12 +402,15 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Background Image
-                      Image.network(
-                        slide['image'] as String,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(color: Colors.grey.shade900),
-                      ),
+                      // Background Image (Admin Uploaded Banner)
+                      if ((slide['image'] as String).isNotEmpty)
+                        Image.network(
+                          slide['image'] as String,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1B1C1C)),
+                        )
+                      else
+                        Container(color: const Color(0xFF1B1C1C)),
                       // Gradient Overlay
                       Container(
                         decoration: BoxDecoration(
@@ -759,57 +760,6 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 4. POPULAR CATEGORIES GRID (8 Custom Categories)
   // ==========================================
   Widget _buildPopularCategoriesGrid(BuildContext context, ThemeData theme) {
-    final categories = [
-      {
-        'name': 'Electrician',
-        'icon': Icons.bolt,
-        'bg': const Color(0xFFFEF3C7), // amber-100
-        'iconColor': const Color(0xFFD97706), // amber-600
-      },
-      {
-        'name': 'Plumber',
-        'icon': Icons.build,
-        'bg': const Color(0xFFE0F2FE), // sky-100
-        'iconColor': const Color(0xFF0284C7), // sky-600
-      },
-      {
-        'name': 'Cleaner',
-        'icon': Icons.cleaning_services,
-        'bg': const Color(0xFFFFEDD5), // orange-100
-        'iconColor': const Color(0xFFFF6B00), // orange-500
-      },
-      {
-        'name': 'Home Salon',
-        'icon': Icons.spa,
-        'bg': const Color(0xFFF3E8FF), // purple-100
-        'iconColor': const Color(0xFF7E22CE), // purple-700
-      },
-      {
-        'name': 'Appliance',
-        'icon': Icons.build,
-        'bg': const Color(0xFFDBEAFE), // blue-100
-        'iconColor': const Color(0xFF1D4ED8), // blue-700
-      },
-      {
-        'name': 'Carpenter',
-        'icon': Icons.handyman,
-        'bg': const Color(0xFFFEF9C3), // amber-50
-        'iconColor': const Color(0xFF854D0E), // yellow-800
-      },
-      {
-        'name': 'Maid',
-        'icon': Icons.woman,
-        'bg': const Color(0xFFFFE4E6), // rose-100
-        'iconColor': const Color(0xFFE11D48), // rose-600
-      },
-      {
-        'name': 'Care Giver',
-        'icon': Icons.medical_services,
-        'bg': const Color(0xFFD1FAE5), // emerald-100
-        'iconColor': const Color(0xFF047857), // emerald-700
-      },
-    ];
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -830,41 +780,43 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 ),
               ],
             ),
-            const Text(
-              '8 Categories',
-              style: TextStyle(fontSize: 11, color: Color(0xFF5A4136), fontWeight: FontWeight.w500),
+            Text(
+              '${_liveCategories.length} Categories',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF5A4136), fontWeight: FontWeight.w500),
             ),
           ],
         ),
         const SizedBox(height: 12),
 
-        // 4 Columns Grid (Dynamic from Website API with fallback)
+        // 4 Columns Grid (100% Dynamic from Website Admin Categories API - Zero hardcoded icons/images)
         Builder(
           builder: (context) {
-            final displayCats = _liveCategories.isNotEmpty
-                ? _liveCategories.take(12).map((c) {
-                    final lower = (c.name ?? '').toLowerCase();
-                    final matchedLocal = categories.firstWhere(
-                      (m) => lower.contains((m['name'] as String).toLowerCase().split(' ').first),
-                      orElse: () => categories.first,
-                    );
-                    return {
-                      'name': c.name ?? 'Service',
-                      'slug': c.slug ?? '',
-                      'image': (c.image ?? '').trim(),
-                      'bg': matchedLocal['bg'] as Color,
-                      'icon': matchedLocal['icon'] as IconData,
-                      'iconColor': matchedLocal['iconColor'] as Color,
-                    };
-                  }).toList()
-                : categories.map((m) => {
-                    'name': m['name'],
-                    'slug': '',
-                    'image': '',
-                    'bg': m['bg'],
-                    'icon': m['icon'],
-                    'iconColor': m['iconColor'],
-                  }).toList();
+            if (_liveCategories.isEmpty) {
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F5F7),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Center(
+                  child: Text(
+                    'Loading categories from website...',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF5A4136)),
+                  ),
+                ),
+              );
+            }
+            final displayCats = _liveCategories.map((c) {
+              return {
+                'name': c.name ?? 'Service',
+                'slug': c.slug ?? '',
+                'image': (c.image ?? '').trim(),
+                'bg': const Color(0xFFFFF4EC),
+                'icon': Icons.category_outlined,
+                'iconColor': const Color(0xFFFF6B00),
+              };
+            }).toList();
 
             return GridView.builder(
               shrinkWrap: true,
@@ -989,7 +941,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
       final listingImg = (p.imageFeature?.isNotEmpty ?? false)
           ? p.imageFeature!
           : (p.images.isNotEmpty ? p.images.first : '');
-      final ratingStr = '${p.averageRating ?? 4.8} (${p.ratingCount ?? 20})';
+      final ratingStr = '${(p.averageRating ?? 5.0).toStringAsFixed(1)} (${p.ratingCount ?? 0})';
 
       if (p.listingMenu != null && p.listingMenu!.isNotEmpty) {
         for (final menuGroup in p.listingMenu!) {
@@ -1022,53 +974,15 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
 
   Widget _buildPopularServicesSlider(BuildContext context, ThemeData theme) {
     final liveServices = _extractLiveServices();
-    final List<Map<String, dynamic>> popularServices5 = liveServices.isNotEmpty ? liveServices.take(8).toList() : [
-      {
-        'title': '2 Hours Maid Service',
-        'rating': '4.9 (520)',
-        'duration': '2 hrs',
-        'price': '₹399',
-        'image':
-            'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80',
-        'type': 'maid',
-      },
-      {
-        'title': '4 Hours Maid Service',
-        'rating': '4.9 (780)',
-        'duration': '4 hrs',
-        'price': '₹799',
-        'image':
-            'https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?w=500&q=80',
-        'type': 'maid',
-      },
-      {
-        'title': '3 Bathroom cleaning',
-        'rating': '4.8 (640)',
-        'duration': '2-3 hrs',
-        'price': '₹1299',
-        'image':
-            'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=500&q=80',
-        'type': 'cleaning',
-      },
-      {
-        'title': 'Full 2BHK Home Deep Cleaning',
-        'rating': '4.9 (1.1k)',
-        'duration': '4-5 hrs',
-        'price': '₹3499',
-        'image':
-            'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=500&q=80',
-        'type': 'cleaning',
-      },
-      {
-        'title': 'Full 3BHK Home Deep Cleaning',
-        'rating': '4.9 (1.4k)',
-        'duration': '5-6 hrs',
-        'price': '₹5499',
-        'image':
-            'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?w=500&q=80',
-        'type': 'cleaning',
-      },
-    ];
+    final List<Map<String, dynamic>> popularServices5 = liveServices.take(10).toList();
+    if (popularServices5.isEmpty) {
+      return _isLoadingServices
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: CircularProgressIndicator(color: Color(0xFFFF6B00))),
+            )
+          : const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1180,17 +1094,25 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                         children: [
                           ClipRRect(
                             borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                            child: FluxImage(
-                              imageUrl: img,
-                              height: 100,
-                              width: 170,
-                              fit: BoxFit.cover,
-                              errorWidget: Container(
-                                height: 100,
-                                color: Colors.grey.shade200,
-                                child: const Icon(Icons.cleaning_services, color: Colors.grey),
-                              ),
-                            ),
+                            child: img.isNotEmpty
+                                ? FluxImage(
+                                    imageUrl: img,
+                                    height: 100,
+                                    width: 170,
+                                    fit: BoxFit.cover,
+                                    errorWidget: Container(
+                                      height: 100,
+                                      width: 170,
+                                      color: Colors.grey.shade200,
+                                      child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                    ),
+                                  )
+                                : Container(
+                                    height: 100,
+                                    width: 170,
+                                    color: Colors.grey.shade200,
+                                    child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                  ),
                           ),
                           Positioned(
                             top: 6,
@@ -1624,40 +1546,10 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // ==========================================
   Widget _buildMaidServicesSlider(BuildContext context, ThemeData theme) {
     final liveMaid = _extractLiveServices(filterKeyword: 'maid');
-    final List<Map<String, dynamic>> maidServices = liveMaid.isNotEmpty ? liveMaid.take(8).toList() : [
-      {
-        'title': '1 Hour Maid Service',
-        'rating': '4.8 (320)',
-        'duration': '1 hr',
-        'price': '₹199',
-        'image':
-            'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80',
-      },
-      {
-        'title': '2 Hours Maid Service',
-        'rating': '4.9 (520)',
-        'duration': '2 hrs',
-        'price': '₹399',
-        'image':
-            'https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?w=500&q=80',
-      },
-      {
-        'title': '4 Hours Maid Service',
-        'rating': '4.9 (780)',
-        'duration': '4 hrs',
-        'price': '₹799',
-        'image':
-            'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=500&q=80',
-      },
-      {
-        'title': 'Full Day Maid Service',
-        'rating': '4.9 (410)',
-        'duration': '8 hrs',
-        'price': '₹1,499',
-        'image':
-            'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=500&q=80',
-      },
-    ];
+    final List<Map<String, dynamic>> maidServices = liveMaid.take(10).toList();
+    if (maidServices.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     void redirectToMaidListing() {
       _openServiceBySlug(
@@ -1726,7 +1618,13 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
               final img = (item['image'] ?? '').toString();
 
               return GestureDetector(
-                onTap: redirectToMaidListing,
+                onTap: () {
+                  if (item['product'] is Product) {
+                    FluxNavigate.pushNamed(RouteList.productDetail, arguments: item['product'], context: context);
+                  } else {
+                    redirectToMaidListing();
+                  }
+                },
                 child: Container(
                   width: 170,
                   decoration: BoxDecoration(
@@ -1748,17 +1646,25 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                         children: [
                           ClipRRect(
                             borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                            child: FluxImage(
-                              imageUrl: img,
-                              height: 100,
-                              width: 170,
-                              fit: BoxFit.cover,
-                              errorWidget: Container(
-                                height: 100,
-                                color: Colors.grey.shade200,
-                                child: const Icon(Icons.cleaning_services, color: Colors.grey),
-                              ),
-                            ),
+                            child: img.isNotEmpty
+                                ? FluxImage(
+                                    imageUrl: img,
+                                    height: 100,
+                                    width: 170,
+                                    fit: BoxFit.cover,
+                                    errorWidget: Container(
+                                      height: 100,
+                                      width: 170,
+                                      color: Colors.grey.shade200,
+                                      child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                    ),
+                                  )
+                                : Container(
+                                    height: 100,
+                                    width: 170,
+                                    color: Colors.grey.shade200,
+                                    child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                  ),
                           ),
                           Positioned(
                             top: 6,
@@ -1914,64 +1820,10 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // ==========================================
   Widget _buildDeepCleaningServicesSlider(BuildContext context, ThemeData theme) {
     final liveClean = _extractLiveServices(filterKeyword: 'clean');
-    final List<Map<String, dynamic>> cleaningServices = liveClean.isNotEmpty ? liveClean.take(8).toList() : [
-      {
-        'title': 'Bathroom Cleaning',
-        'rating': '4.8 (390)',
-        'duration': '1-2 hrs',
-        'price': '₹499',
-        'image':
-            'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=500&q=80',
-      },
-      {
-        'title': '3 Bathroom cleaning',
-        'rating': '4.8 (640)',
-        'duration': '2-3 hrs',
-        'price': '₹1299',
-        'image':
-            'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=500&q=80',
-      },
-      {
-        'title': 'Kitchen Deep Cleaning',
-        'rating': '4.9 (450)',
-        'duration': '2-3 hrs',
-        'price': '₹999',
-        'image':
-            'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=500&q=80',
-      },
-      {
-        'title': 'Sofa Cleaning',
-        'rating': '4.8 (520)',
-        'duration': '1-2 hrs',
-        'price': '₹799',
-        'image':
-            'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=500&q=80',
-      },
-      {
-        'title': '1 BHK Deep Cleaning',
-        'rating': '4.9 (350)',
-        'duration': '3-4 hrs',
-        'price': '₹2,199',
-        'image':
-            'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=500&q=80',
-      },
-      {
-        'title': '2 BHK Deep Cleaning',
-        'rating': '4.9 (1.1k)',
-        'duration': '4-5 hrs',
-        'price': '₹3499',
-        'image':
-            'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=500&q=80',
-      },
-      {
-        'title': '3 BHK Deep Cleaning',
-        'rating': '4.9 (1.4k)',
-        'duration': '5-6 hrs',
-        'price': '₹5499',
-        'image':
-            'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?w=500&q=80',
-      },
-    ];
+    final List<Map<String, dynamic>> cleaningServices = liveClean.take(10).toList();
+    if (cleaningServices.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     void redirectToCleaningListing() {
       _openServiceBySlug(
@@ -2040,7 +1892,13 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
               final img = (item['image'] ?? '').toString();
 
               return GestureDetector(
-                onTap: redirectToCleaningListing,
+                onTap: () {
+                  if (item['product'] is Product) {
+                    FluxNavigate.pushNamed(RouteList.productDetail, arguments: item['product'], context: context);
+                  } else {
+                    redirectToCleaningListing();
+                  }
+                },
                 child: Container(
                   width: 170,
                   decoration: BoxDecoration(
@@ -2062,17 +1920,25 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                         children: [
                           ClipRRect(
                             borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                            child: FluxImage(
-                              imageUrl: img,
-                              height: 100,
-                              width: 170,
-                              fit: BoxFit.cover,
-                              errorWidget: Container(
-                                height: 100,
-                                color: Colors.grey.shade200,
-                                child: const Icon(Icons.cleaning_services, color: Colors.grey),
-                              ),
-                            ),
+                            child: img.isNotEmpty
+                                ? FluxImage(
+                                    imageUrl: img,
+                                    height: 100,
+                                    width: 170,
+                                    fit: BoxFit.cover,
+                                    errorWidget: Container(
+                                      height: 100,
+                                      width: 170,
+                                      color: Colors.grey.shade200,
+                                      child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                    ),
+                                  )
+                                : Container(
+                                    height: 100,
+                                    width: 170,
+                                    color: Colors.grey.shade200,
+                                    child: const Icon(Icons.home_repair_service, color: Colors.grey),
+                                  ),
                           ),
                           Positioned(
                             top: 6,

@@ -95,7 +95,7 @@ class _ZipBizBookmarksScreenState extends State<ZipBizBookmarksScreen> {
               final b = items[index];
               final id = b['id']?.toString() ?? '';
               final title = b['title'] ?? 'Business Partner';
-              final img = b['featured_image'] ?? 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80';
+              final img = (b['featured_image_url'] ?? b['featured_image'] ?? b['logo_url'] ?? '').toString();
               final rating = (b['rating'] != null) ? b['rating'].toString() : '4.9';
               final price = b['price']?.toString() ?? '399';
               final address = b['address'] ?? 'Mohali / Chandigarh';
@@ -107,12 +107,19 @@ class _ZipBizBookmarksScreenState extends State<ZipBizBookmarksScreen> {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: FluxImage(
-                        imageUrl: img,
-                        width: 85,
-                        height: 85,
-                        fit: BoxFit.cover,
-                      ),
+                      child: img.isNotEmpty
+                          ? FluxImage(
+                              imageUrl: img,
+                              width: 85,
+                              height: 85,
+                              fit: BoxFit.cover,
+                            )
+                          : Container(
+                              width: 85,
+                              height: 85,
+                              color: const Color(0xFFF3F4F6),
+                              child: const Icon(Icons.store, color: Color(0xFF9CA3AF)),
+                            ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(

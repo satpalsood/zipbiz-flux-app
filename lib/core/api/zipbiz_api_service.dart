@@ -52,11 +52,12 @@ class ZipBizApiService {
     final desc = (item['description'] ?? item['tagline'] ?? '').toString();
 
     final img = resolveMediaUrl(item['featured_image_url'] ?? item['featured_image']);
-    final logoUrl = resolveMediaUrl(item['logo_url'] ?? item['logo'] ?? item['featured_image_url'] ?? item['featured_image']);
+    final logoUrl = resolveMediaUrl(item['logo_url'] ?? item['logo'] ?? img);
 
     final gallery = <String>[];
-    if (item['gallery'] is List) {
-      for (final g in item['gallery']) {
+    final rawGallery = item['gallery_urls'] ?? item['gallery'];
+    if (rawGallery is List) {
+      for (final g in rawGallery) {
         final gs = resolveMediaUrl(g);
         if (gs.isNotEmpty && !gallery.contains(gs)) gallery.add(gs);
       }
@@ -65,7 +66,10 @@ class ZipBizApiService {
       gallery.insert(0, img);
     }
 
-    final catMap = item['category'];
+    dynamic catMap = item['category'];
+    if (catMap == null && item['categories'] is List && (item['categories'] as List).isNotEmpty) {
+      catMap = (item['categories'] as List).first;
+    }
     final cats = <Category>[];
     String catName = '';
     if (catMap is Map) {
@@ -74,6 +78,7 @@ class ZipBizApiService {
         id: (catMap['id'] ?? '').toString(),
         name: catName,
         slug: (catMap['slug'] ?? '').toString(),
+        image: resolveMediaUrl(catMap['image_url'] ?? catMap['image']),
         subCategories: const [],
       ));
     }
@@ -87,14 +92,15 @@ class ZipBizApiService {
         if (sPrice > 0 && (minServicePrice == 0.0 || sPrice < minServicePrice)) {
           minServicePrice = sPrice;
         }
-        final group = (s['category_name'] ?? 'Services').toString().trim();
+        final group = (s['section_title'] ?? s['category_name'] ?? 'Services').toString().trim();
         final key = group.isEmpty ? 'Services' : group;
-        final svcImg = resolveMediaUrl(s['image'] ?? s['thumb']);
+        final svcImg = resolveMediaUrl(s['image_url'] ?? s['image'] ?? s['thumb']);
         groupedServices.putIfAbsent(key, () => []).add({
           'id': s['id'],
           'name': s['name'] ?? s['title'] ?? 'Service',
           'price': sPrice.toString(),
           'description': s['description'] ?? '',
+          'duration_minutes': s['duration_minutes'],
           'bookable': 'on',
           'image': svcImg,
           'thumb': svcImg,
@@ -119,16 +125,28 @@ class ZipBizApiService {
     final displayPrice = effectiveMinPrice > 0 ? effectiveMinPrice.toStringAsFixed(0) : '0';
 
     final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
+    final showFaq = item['show_faq'] != false && item['show_faqs'] != false;
     final metaData = <Map<String, dynamic>>[
       {'key': '_friendly_address', 'value': friendlyAddr},
       {'key': '_logo_url', 'value': logoUrl},
       {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
       {'key': '_min_booking_value', 'value': minBookingVal.toString()},
+      if ((item['tagline'] ?? '').toString().isNotEmpty)
+        {'key': '_tagline', 'value': item['tagline'].toString()},
       if (item['badges'] != null)
         {'key': '_badges', 'value': jsonEncode(item['badges'])},
       if (item['mandatory_fees'] != null)
         {'key': '_mandatory_fees', 'value': jsonEncode(item['mandatory_fees'])},
-      if (item['show_faqs'] == true && item['faqs'] != null)
+      if (item['opening_hours'] != null)
+        {'key': '_opening_hours', 'value': jsonEncode(item['opening_hours'])},
+      if (item['availability_schedule'] != null)
+        {'key': '_availability_schedule', 'value': jsonEncode(item['availability_schedule'])},
+      if (item['features'] != null)
+        {'key': '_features', 'value': jsonEncode(item['features'])},
+      {'key': '_show_coupons', 'value': item['show_coupons'] == false ? '0' : '1'},
+      if (item['coupons'] != null)
+        {'key': '_coupons', 'value': jsonEncode(item['coupons'])},
+      if (showFaq && item['faqs'] != null)
         {'key': '_faq', 'value': jsonEncode(item['faqs'])},
       if (item['allow_inquiry_form'] != null)
         {'key': '_allow_inquiry_form', 'value': item['allow_inquiry_form'] == true ? '1' : '0'},

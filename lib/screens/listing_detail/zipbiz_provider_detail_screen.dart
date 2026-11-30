@@ -39,6 +39,14 @@ class _ZipBizProviderDetailScreenState
   bool _isCheckingBooking = true;
 
   late List<Map<String, dynamic>> _packages;
+  final PageController _galleryController = PageController();
+  int _galleryPageIndex = 0;
+
+  @override
+  void dispose() {
+    _galleryController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -148,6 +156,70 @@ class _ZipBizProviderDetailScreenState
       } catch (_) {}
     }
     return out;
+  }
+
+  Map<String, String> _getOpeningHours() {
+    final out = <String, String>{};
+    final raw = _getMeta('_opening_hours');
+    if (raw != null && raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            final key = k.toString().trim();
+            final val = (v ?? '').toString().trim();
+            if (key.isNotEmpty && val.isNotEmpty) {
+              out[key] = val;
+            }
+          });
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  String _getTodayHoursLabel() {
+    final hrs = _getOpeningHours();
+    if (hrs.isEmpty) return 'Open Now';
+    const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    final todayKey = weekdays[DateTime.now().weekday - 1];
+    for (final entry in hrs.entries) {
+      if (entry.key.toLowerCase() == todayKey) {
+        return entry.value.toLowerCase().contains('closed') ? 'Closed Today' : 'Open • ${entry.value}';
+      }
+    }
+    return 'Open Now';
+  }
+
+  List<Map<String, dynamic>> _getMandatoryFees() {
+    final out = <Map<String, dynamic>>[];
+    final raw = _getMeta('_mandatory_fees');
+    if (raw != null && raw.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final f in decoded) {
+            if (f is Map && (f['title'] ?? '').toString().isNotEmpty) {
+              out.add(Map<String, dynamic>.from(f));
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  List<String> _getAvailabilityDays() {
+    final raw = _getMeta('_availability_schedule');
+    if (raw != null && raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['days'] is List) {
+          return (decoded['days'] as List).map((d) => d.toString()).where((d) => d.isNotEmpty).toList();
+        }
+      } catch (_) {}
+    }
+    return [];
   }
 
   List<Map<String, String>> _getFaqs() {
@@ -387,89 +459,153 @@ class _ZipBizProviderDetailScreenState
                       ],
                     ),
                   ),
-                // Hero Image & Gallery
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: Stack(
+                // Hero Image & Gallery (Own Listing Photos Only)
+                Builder(
+                  builder: (context) {
+                    final gallery = <String>[
+                      if (_heroImage != null && _heroImage!.isNotEmpty) _heroImage!,
+                      ...p.images.where((u) => u.isNotEmpty && u != _heroImage && u != kDefaultImage),
+                    ];
+                    final todayHours = _getTodayHoursLabel();
+                    return Column(
                       children: [
-                        Container(
-                          height: 220,
-                          width: double.infinity,
-                          color: ZipBizColors.surfaceContainer,
-                          child: () {
-                            final gallery = <String>[
-                              if (_heroImage != null && _heroImage!.isNotEmpty) _heroImage!,
-                              ...p.images.where((u) => u.isNotEmpty && u != _heroImage && u != kDefaultImage),
-                            ];
-                            if (gallery.isEmpty) {
-                              return const Icon(Icons.home_repair_service, size: 60, color: Colors.grey);
-                            }
-                            return PageView.builder(
-                              itemCount: gallery.length,
-                              itemBuilder: (_, gIdx) => Image.network(
-                                gallery[gIdx],
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const Icon(Icons.home_repair_service, size: 60, color: Colors.grey),
-                              ),
-                            );
-                          }(),
-                        ),
-                        // Gradient overlay
-                        Positioned.fill(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.transparent, Colors.black.withOpacity(0.5)],
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Status Pill
-                        Positioned(
-                          top: 12,
-                          left: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: ZipBizColors.statusOpen,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Row(
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(16),
+                            child: Stack(
                               children: [
-                                Icon(Icons.circle, size: 8, color: Colors.white),
-                                SizedBox(width: 5),
-                                Text('Open Now • 9 AM - 6 PM', style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                                Container(
+                                  height: 220,
+                                  width: double.infinity,
+                                  color: ZipBizColors.surfaceContainer,
+                                  child: gallery.isEmpty
+                                      ? const Icon(Icons.home_repair_service, size: 60, color: Colors.grey)
+                                      : PageView.builder(
+                                          controller: _galleryController,
+                                          onPageChanged: (idx) => setState(() => _galleryPageIndex = idx),
+                                          itemCount: gallery.length,
+                                          itemBuilder: (_, gIdx) => Image.network(
+                                            gallery[gIdx],
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => const Icon(Icons.home_repair_service, size: 60, color: Colors.grey),
+                                          ),
+                                        ),
+                                ),
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [Colors.transparent, Colors.black.withOpacity(0.5)],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 12,
+                                  left: 12,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: ZipBizColors.statusOpen,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.circle, size: 8, color: Colors.white),
+                                        const SizedBox(width: 5),
+                                        Text(todayHours, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (gallery.length > 1)
+                                  Positioned(
+                                    bottom: 12,
+                                    right: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withOpacity(0.7),
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Text(
+                                        '${_galleryPageIndex + 1} / ${gallery.length}',
+                                        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                if (isVerified)
+                                  Positioned(
+                                    bottom: 12,
+                                    left: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.92),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Row(
+                                        children: [
+                                          Icon(Icons.verified, size: 16, color: ZipBizColors.primaryContainer),
+                                          SizedBox(width: 5),
+                                          Text('Verified', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: ZipBizColors.onSurface)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
                         ),
-                        // Verified Badge
-                        if (isVerified)
-                          Positioned(
-                            bottom: 12,
-                            left: 12,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.92),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Row(
-                                children: [
-                                  Icon(Icons.verified, size: 16, color: ZipBizColors.primaryContainer),
-                                  SizedBox(width: 5),
-                                  Text('Verified', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: ZipBizColors.onSurface)),
-                                ],
-                              ),
+                        if (gallery.length > 1)
+                          SizedBox(
+                            height: 54,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                              itemCount: gallery.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 8),
+                              itemBuilder: (_, idx) {
+                                final active = idx == _galleryPageIndex;
+                                return GestureDetector(
+                                  onTap: () {
+                                    _galleryController.animateToPage(
+                                      idx,
+                                      duration: const Duration(milliseconds: 250),
+                                      curve: Curves.easeInOut,
+                                    );
+                                  },
+                                  child: Container(
+                                    width: 56,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: active ? ZipBizColors.primaryContainer : Colors.transparent,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Image.network(
+                                        gallery[idx],
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported, size: 18, color: Colors.grey),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                       ],
-                    ),
-                  ),
+                    );
+                  },
                 ),
 
                 // Provider Summary Card
@@ -575,7 +711,7 @@ class _ZipBizProviderDetailScreenState
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 alignment: Alignment.center,
-                                child: const Text('5.0', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                                child: Text((p.averageRating ?? 5.0).toStringAsFixed(1), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                               ),
                               const SizedBox(width: 12),
                               Column(
@@ -588,7 +724,7 @@ class _ZipBizProviderDetailScreenState
                                     ),
                                   ),
                                   const SizedBox(height: 2),
-                                  Text('Based on ${p.totalReview ?? 6} verified reviews', style: ZipBizTypography.labelSmall),
+                                  Text('Based on ${p.ratingCount ?? 0} verified reviews', style: ZipBizTypography.labelSmall),
                                 ],
                               ),
                             ],
@@ -705,31 +841,74 @@ class _ZipBizProviderDetailScreenState
                   ),
                 ],
 
-                // Additional Fees & Details (Visiting fee / Inspection fee / Custom fee)
+                // Mandatory Fees, Minimum Order & Opening Hours (Synced with Website)
                 Builder(
                   builder: (context) {
+                    final mandatoryFees = _getMandatoryFees();
+                    final minOrder = double.tryParse(_getMeta('_min_booking_value') ?? '0') ?? 0.0;
                     final visitingFee = _getMeta('_visiting_fee') ?? _getMeta('visiting_fee');
                     final additionalFeeLabel = _getMeta('_additional_fee_label');
                     final additionalFeeAmount = _getMeta('_additional_fee_amount');
                     final inspectionFee = _getMeta('_inspection_fee');
-                    final hasAdditionalFees = inspectionFee != null || (additionalFeeLabel != null && additionalFeeAmount != null);
+                    final hasFees = mandatoryFees.isNotEmpty || minOrder > 0 || inspectionFee != null || visitingFee != null || (additionalFeeLabel != null && additionalFeeAmount != null);
 
-                    if (!hasAdditionalFees) return const SizedBox.shrink();
+                    if (!hasFees) return const SizedBox.shrink();
 
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                          child: Text('Additional Fees & Details', style: ZipBizTypography.headlineSmall),
+                          child: Text('Additional Fees & Policies', style: ZipBizTypography.headlineSmall),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: ZipBizCard(
                             child: Column(
                               children: [
-
-                                if (inspectionFee != null)
+                                if (minOrder > 0) ...[
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Icon(Icons.shopping_bag_outlined, size: 18, color: ZipBizColors.primaryContainer),
+                                          SizedBox(width: 8),
+                                          Text('Minimum Booking Value', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                        ],
+                                      ),
+                                      Text('₹${minOrder.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: ZipBizColors.primary)),
+                                    ],
+                                  ),
+                                  if (mandatoryFees.isNotEmpty || inspectionFee != null) const Divider(height: 16),
+                                ],
+                                ...mandatoryFees.asMap().entries.map((entry) {
+                                  final mf = entry.value;
+                                  final mfPrice = double.tryParse((mf['price'] ?? '0').toString()) ?? 0.0;
+                                  return Column(
+                                    children: [
+                                      if (entry.key > 0) const Divider(height: 16),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Row(
+                                              children: [
+                                                const Icon(Icons.receipt_long, size: 18, color: ZipBizColors.primaryContainer),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: Text((mf['title'] ?? 'Mandatory Fee').toString(), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          Text('₹${mfPrice.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: ZipBizColors.primary)),
+                                        ],
+                                      ),
+                                    ],
+                                  );
+                                }),
+                                if (mandatoryFees.isEmpty && inspectionFee != null)
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
@@ -743,9 +922,8 @@ class _ZipBizProviderDetailScreenState
                                       Text('₹$inspectionFee', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: ZipBizColors.primary)),
                                     ],
                                   ),
-                                if (additionalFeeLabel != null && additionalFeeAmount != null) ...[
-                                  if (inspectionFee != null)
-                                    const Divider(height: 16),
+                                if (mandatoryFees.isEmpty && additionalFeeLabel != null && additionalFeeAmount != null) ...[
+                                  if (inspectionFee != null) const Divider(height: 16),
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
@@ -758,6 +936,93 @@ class _ZipBizProviderDetailScreenState
                                       ),
                                       Text('₹$additionalFeeAmount', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: ZipBizColors.primary)),
                                     ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+
+                // Opening Hours & Timings (Synced with Website)
+                Builder(
+                  builder: (context) {
+                    final hoursMap = _getOpeningHours();
+                    final availDays = _getAvailabilityDays();
+                    if (hoursMap.isEmpty && availDays.isEmpty) return const SizedBox.shrink();
+                    const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+                    final todayKey = weekdays[DateTime.now().weekday - 1];
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.schedule, size: 20, color: ZipBizColors.primaryContainer),
+                              const SizedBox(width: 8),
+                              Text('Opening Hours & Timings', style: ZipBizTypography.headlineSmall),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: ZipBizCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ...hoursMap.entries.map((entry) {
+                                  final dayLabel = entry.key.isNotEmpty
+                                      ? '${entry.key[0].toUpperCase()}${entry.key.substring(1)}'
+                                      : entry.key;
+                                  final isToday = entry.key.toLowerCase() == todayKey;
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 4),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          isToday ? '$dayLabel (Today)' : dayLabel,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                                            color: isToday ? ZipBizColors.primaryContainer : ZipBizColors.onSurface,
+                                          ),
+                                        ),
+                                        Text(
+                                          entry.value,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: isToday ? FontWeight.w700 : FontWeight.normal,
+                                            color: isToday ? ZipBizColors.primaryContainer : Colors.grey.shade700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                                if (availDays.isNotEmpty) ...[
+                                  if (hoursMap.isNotEmpty) const Divider(height: 16),
+                                  const Text('Service Booking Days:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: availDays.map((d) => Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF4EC),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${d[0].toUpperCase()}${d.substring(1)}',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: ZipBizColors.primary),
+                                      ),
+                                    )).toList(),
                                   ),
                                 ],
                               ],
@@ -798,10 +1063,13 @@ class _ZipBizProviderDetailScreenState
                             itemBuilder: (context, idx) {
                               final c = coupons[idx];
                               final code = c['code']?.toString() ?? 'COUPON';
-                              final amount = c['amount']?.toString() ?? c['discount']?.toString() ?? '10';
-                              final type = c['discount_type']?.toString() ?? c['type']?.toString() ?? 'percent';
-                              final discountText = type == 'percent' ? '$amount% OFF' : '₹$amount OFF';
-                              final desc = c['description']?.toString() ?? 'On all services';
+                              final amountVal = double.tryParse((c['discount_value'] ?? c['amount'] ?? c['discount'] ?? '10').toString()) ?? 10.0;
+                              final amount = amountVal.toStringAsFixed(0);
+                              final type = (c['discount_type'] ?? c['type'] ?? 'percentage').toString().toLowerCase();
+                              final isPct = type == 'percentage' || type == 'percent';
+                              final discountText = isPct ? '$amount% OFF' : '₹$amount OFF';
+                              final minAmt = double.tryParse((c['min_order_amount'] ?? '0').toString()) ?? 0.0;
+                              final desc = c['description']?.toString() ?? (minAmt > 0 ? 'Min order ₹${minAmt.toStringAsFixed(0)}' : 'On all services');
 
                               return Container(
                                 width: 220,

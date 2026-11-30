@@ -1005,11 +1005,14 @@ class _ZipBizServicesDirectoryScreenState
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        FluxImage(
-                          imageUrl: _getEffectiveImage(product),
-                          fit: BoxFit.cover,
-                          errorWidget: _buildImagePlaceholder(product),
-                        ),
+                        if (_getEffectiveImage(product).isNotEmpty)
+                          FluxImage(
+                            imageUrl: _getEffectiveImage(product),
+                            fit: BoxFit.cover,
+                            errorWidget: _buildImagePlaceholder(product),
+                          )
+                        else
+                          _buildImagePlaceholder(product),
                         // Verified badge on image
                         Positioned(
                           top: 6,
@@ -1263,45 +1266,14 @@ class _ZipBizServicesDirectoryScreenState
         return img;
       }
     }
-    final nameLower = (product.name ?? '').toLowerCase();
-    final catLower = (product.categoryName ?? '').toLowerCase();
-    if (nameLower.contains('maid') || catLower.contains('maid')) {
-      return 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80';
-    }
-    if (nameLower.contains('clean') || catLower.contains('clean')) {
-      return 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80';
-    }
-    if (nameLower.contains('electr') || catLower.contains('electr')) {
-      return 'https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=500&q=80';
-    }
-    if (nameLower.contains('plumb') || catLower.contains('plumb')) {
-      return 'https://images.unsplash.com/photo-1607472586893-edb57bdc0e39?w=500&q=80';
-    }
-    if (nameLower.contains('salon') || catLower.contains('salon') || nameLower.contains('beauty')) {
-      return 'https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&q=80';
-    }
-    if (nameLower.contains('ac ') || nameLower.contains('appliance') || catLower.contains('appliance')) {
-      return 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=500&q=80';
-    }
-    if (nameLower.contains('carpent') || catLower.contains('carpent')) {
-      return 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?w=500&q=80';
-    }
-    if (nameLower.contains('care') || catLower.contains('care')) {
-      return 'https://images.unsplash.com/photo-1576765608535-5f04d1e3f289?w=500&q=80';
-    }
-    return 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80';
+    return '';
   }
 
   Widget _buildImagePlaceholder([Product? product]) {
-    final fallbackUrl = product != null ? _getEffectiveImage(product) : 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=500&q=80';
-    return Image.network(
-      fallbackUrl,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        color: const Color(0xFFF3F4F6),
-        child: const Center(
-          child: Icon(Icons.home_repair_service, color: Color(0xFF9CA3AF), size: 32),
-        ),
+    return Container(
+      color: const Color(0xFFF3F4F6),
+      child: const Center(
+        child: Icon(Icons.home_repair_service, color: Color(0xFF9CA3AF), size: 32),
       ),
     );
   }

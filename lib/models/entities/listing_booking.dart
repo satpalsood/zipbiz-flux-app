@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../common/constants.dart';
+import '../../services/service_config.dart';
 
 class ListingBooking {
   String? id;
@@ -10,8 +11,10 @@ class ListingBooking {
   String? price;
   String? createdDate;
   String? orderId;
+  String? orderRef;
   String? orderStatus;
   String? paymentMethod;
+  String? paymentMode;
   Map<String, String?> adults = {};
   List<Map<String, String>> services = [];
   Map<String, dynamic> rawComment = {};
@@ -21,6 +24,19 @@ class ListingBooking {
   String? hours;
   String? startOtp;
   String? finishOtp;
+  String? vendorName;
+  String? vendorPhone;
+  String? customerPhone;
+  String? invoiceUrl;
+  String? couponCode;
+  String? cancellationReason;
+  double servicesSubtotal = 0.0;
+  double vendorFee = 0.0;
+  double platformFee = 0.0;
+  double discountAmount = 0.0;
+  double totalPrice = 0.0;
+  double advancePaid = 0.0;
+  double balanceDue = 0.0;
 
   ListingBooking(
       this.title,
@@ -33,29 +49,75 @@ class ListingBooking {
       this.orderId,
       this.orderStatus,
       {this.id,
+      this.orderRef,
       this.paymentMethod,
+      this.paymentMode,
       this.address,
       this.timeSlot,
       this.bookingDate,
       this.hours,
       this.startOtp,
-      this.finishOtp});
+      this.finishOtp,
+      this.vendorName,
+      this.vendorPhone,
+      this.customerPhone,
+      this.invoiceUrl,
+      this.couponCode,
+      this.cancellationReason,
+      this.servicesSubtotal = 0.0,
+      this.vendorFee = 0.0,
+      this.platformFee = 0.0,
+      this.discountAmount = 0.0,
+      this.totalPrice = 0.0,
+      this.advancePaid = 0.0,
+      this.balanceDue = 0.0});
+
+  static String _resolveImg(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty || s == kDefaultImage) return '';
+    if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    final base = ServerConfig().url.replaceAll(RegExp(r'/$'), '');
+    return '$base/${s.replaceFirst(RegExp(r'^/+'), '')}';
+  }
 
   ListingBooking.fromJson(Map json) {
-    id = json['id']?.toString() ?? json['order_id']?.toString();
-    title = json['title']?.toString()?.replaceAll('&#8217;', "'");
-    if (json['featured_image'] is String) {
-      featuredImage = json['featured_image'];
-    } else {
-      featuredImage = kDefaultImage;
-    }
+    id = json['id']?.toString() ?? json['booking_id']?.toString() ?? json['order_id']?.toString();
+    orderId = json['order_id']?.toString();
+    orderRef = json['order_ref']?.toString() ?? (id != null ? 'ZB-${id!.padLeft(5, '0')}' : '');
+
+    final listingMap = json['listing'] is Map ? Map<String, dynamic>.from(json['listing']) : null;
+    title = (listingMap?['title'] ?? json['title'] ?? 'Service Booking').toString().replaceAll('&#8217;', "'");
+
+    final rawFeat = listingMap?['featured_image_url'] ?? listingMap?['logo_url'] ?? listingMap?['featured_image'] ?? json['featured_image_url'] ?? json['featured_image'];
+    final resolvedImg = _resolveImg(rawFeat);
+    featuredImage = resolvedImg.isNotEmpty ? resolvedImg : null;
 
     status = json['status']?.toString();
-    price = json['price']?.toString();
-    createdDate = json['created']?.toString();
-    orderId = json['order_id']?.toString();
-    orderStatus = json['order_status']?.toString();
+    totalPrice = double.tryParse((json['total_price'] ?? json['price'] ?? '0').toString()) ?? 0.0;
+    price = (json['total_price'] ?? json['price'] ?? '0').toString();
+    createdDate = (json['created_at'] ?? json['created'] ?? '').toString();
+    orderStatus = (json['payment_status'] ??
+            (json['order'] is Map ? json['order']['payment_status'] : null) ??
+            json['order_status'] ??
+            'unpaid')
+        .toString();
     paymentMethod = json['payment_method']?.toString();
+    paymentMode = json['payment_mode']?.toString();
+    invoiceUrl = json['invoice_url']?.toString();
+    couponCode = json['coupon_code']?.toString();
+    cancellationReason = json['cancellation_reason']?.toString();
+
+    vendorFee = double.tryParse((json['vendor_fee'] ?? '0').toString()) ?? 0.0;
+    platformFee = double.tryParse((json['platform_fee'] ?? '0').toString()) ?? 0.0;
+    discountAmount = double.tryParse((json['discount_amount'] ?? '0').toString()) ?? 0.0;
+    advancePaid = double.tryParse((json['advance_paid'] ?? '0').toString()) ?? 0.0;
+    balanceDue = double.tryParse((json['balance_due'] ?? '0').toString()) ?? 0.0;
+
+    final vendorMap = json['vendor'] is Map ? Map<String, dynamic>.from(json['vendor']) : null;
+    vendorName = vendorMap?['name']?.toString() ?? json['vendor_name']?.toString();
+    vendorPhone = vendorMap?['phone']?.toString() ?? json['vendor_phone']?.toString();
+    customerPhone = json['customer_phone']?.toString();
+
     Map commentJson = {};
     if (json['comment'] != null) {
       if (json['comment'] is String && (json['comment'] as String).trim().isNotEmpty) {
@@ -83,9 +145,20 @@ class ListingBooking {
     if (address == null && json['address'] is Map) {
       address = Map<String, dynamic>.from(json['address']);
     }
+    if (address == null && (json['customer_address'] ?? '').toString().isNotEmpty) {
+      address = {
+        'address': json['customer_address'].toString(),
+        if ((json['customer_area'] ?? '').toString().isNotEmpty) 'area': json['customer_area'].toString(),
+        if ((listingMap?['friendly_address'] ?? '').toString().isNotEmpty) 'city': listingMap!['friendly_address'].toString(),
+      };
+    }
+
     timeSlot ??= json['time_slot']?.toString() ?? json['slot']?.toString();
-    bookingDate ??= json['date']?.toString() ?? json['date_start']?.toString();
-    hours ??= json['hours']?.toString();
+    bookingDate ??= (json['booking_date'] ?? json['date'] ?? json['date_start'])?.toString();
+    if (bookingDate != null && bookingDate!.contains('T')) {
+      bookingDate = bookingDate!.split('T').first;
+    }
+    hours ??= json['hours']?.toString() ?? json['duration']?.toString();
     startOtp ??= json['start_otp']?.toString() ?? commentJson['start_otp']?.toString();
     finishOtp ??= json['finish_otp']?.toString() ?? commentJson['finish_otp']?.toString();
 
@@ -101,8 +174,26 @@ class ListingBooking {
     if (commentJson['tickets'] != null) {
       adults['tickets'] = commentJson['tickets']?.toString();
     }
+
+    final laravelSvcList = json['service_items'];
+    if (laravelSvcList is List) {
+      for (var item in laravelSvcList) {
+        if (item is Map) {
+          final qty = int.tryParse((item['quantity'] ?? '1').toString()) ?? 1;
+          final unitPrice = double.tryParse((item['price'] ?? '0').toString()) ?? 0.0;
+          servicesSubtotal += unitPrice * qty;
+          services.add({
+            'id': (item['id'] ?? '').toString(),
+            'name': (item['name'] ?? 'Service').toString(),
+            'price': unitPrice.toStringAsFixed(0),
+            'quantity': qty.toString(),
+          });
+        }
+      }
+    }
+
     final svcList = commentJson['service'];
-    if (svcList is List) {
+    if (services.isEmpty && svcList is List) {
       for (var item in svcList) {
         if (item is Map) {
           final sName = item['service'] is Map
@@ -114,10 +205,10 @@ class ListingBooking {
           services.add({
             'name': sName ?? '',
             'price': sPrice ?? '',
+            'quantity': '1',
           });
         }
       }
     }
   }
 }
-

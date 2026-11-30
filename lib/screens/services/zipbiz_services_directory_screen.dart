@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 
 import '../../common/config.dart' show kProductCard;
 import '../../common/constants.dart';
+import '../../core/api/zipbiz_api_service.dart';
 import '../../models/category/category_model.dart';
+import '../../models/entities/category.dart';
 import '../../models/entities/product.dart';
 import '../../models/entities/menu.dart';
 import '../../models/entities/menu_price.dart';
@@ -55,58 +57,7 @@ class _ZipBizServicesDirectoryScreenState
   bool _isLoading = false;
   bool _isServerCategoryFiltered = false;
   List<Product> _allServices = [];
-
-  // The 8 Listeo Service Categories
-  final List<Map<String, dynamic>> _categories = [
-    {
-      'name': 'Electrician',
-      'icon': Icons.bolt,
-      'bg': const Color(0xFFFEF3C7),
-      'iconColor': const Color(0xFFD97706),
-    },
-    {
-      'name': 'Plumber',
-      'icon': Icons.plumbing,
-      'bg': const Color(0xFFE0F2FE),
-      'iconColor': const Color(0xFF0284C7),
-    },
-    {
-      'name': 'Cleaner',
-      'icon': Icons.cleaning_services,
-      'bg': const Color(0xFFFFEDD5),
-      'iconColor': const Color(0xFFFF6B00),
-    },
-    {
-      'name': 'Home Salon',
-      'icon': Icons.face_retouching_natural,
-      'bg': const Color(0xFFF3E8FF),
-      'iconColor': const Color(0xFF7E22CE),
-    },
-    {
-      'name': 'Appliance',
-      'icon': Icons.build,
-      'bg': const Color(0xFFDBEAFE),
-      'iconColor': const Color(0xFF1D4ED8),
-    },
-    {
-      'name': 'Carpenter',
-      'icon': Icons.handyman,
-      'bg': const Color(0xFFFEF9C3),
-      'iconColor': const Color(0xFF854D0E),
-    },
-    {
-      'name': 'Maid',
-      'icon': Icons.dry_cleaning,
-      'bg': const Color(0xFFFFE4E6),
-      'iconColor': const Color(0xFFE11D48),
-    },
-    {
-      'name': 'Care Giver',
-      'icon': Icons.volunteer_activism,
-      'bg': const Color(0xFFD1FAE5),
-      'iconColor': const Color(0xFF047857),
-    },
-  ];
+  List<Category> _liveCategories = [];
 
   @override
   void initState() {
@@ -127,6 +78,7 @@ class _ZipBizServicesDirectoryScreenState
       _searchController.text =
           ZipBizServicesDirectoryScreen.selectedSearchNotifier.value!;
     }
+    _loadCategories();
     _loadServices();
   }
 
@@ -168,70 +120,75 @@ class _ZipBizServicesDirectoryScreenState
     }
   }
 
+  Future<void> _loadCategories() async {
+    try {
+      final fetched = await ZipBizApiService().fetchCategories();
+      if (!mounted) return;
+      final filtered = fetched
+          .where((c) => !['uncategorized', 'landing', 'suggestions', 'business'].contains((c.slug ?? '').toLowerCase()))
+          .toList();
+      setState(() => _liveCategories = filtered);
+    } catch (_) {}
+  }
+
+  Category? _resolveMatchedCategory(String? rawSelected) {
+    if (rawSelected == null || rawSelected.trim().isEmpty) return null;
+    final catLower = rawSelected.trim().toLowerCase();
+    for (final c in _liveCategories) {
+      final cSlug = (c.slug ?? '').toLowerCase();
+      final cName = (c.name ?? '').toLowerCase();
+      final cId = (c.id ?? '').toLowerCase();
+      if (cSlug == catLower || cName == catLower || cId == catLower) return c;
+    }
+    for (final c in _liveCategories) {
+      final cSlug = (c.slug ?? '').toLowerCase();
+      final cName = (c.name ?? '').toLowerCase();
+      if (catLower.isNotEmpty && (cName.contains(catLower) || cSlug.contains(catLower) || catLower.contains(cSlug))) {
+        return c;
+      }
+    }
+    return null;
+  }
+
   Future<void> _loadServices() async {
     setState(() => _isLoading = true);
     try {
-      // If a category is selected, find its corresponding Category ID from CategoryModel if loaded
-      String? categoryId;
+      if (_liveCategories.isEmpty && _selectedCategory != null) {
+        await _loadCategories();
+      }
+      String? categoryParam;
       bool isPreFiltered = false;
-      if (_selectedCategory != null) {
-        final categoryModel =
-            Provider.of<CategoryModel>(context, listen: false);
-        final catLower = _selectedCategory!.toLowerCase().trim();
-        final matched = categoryModel.categories?.firstWhere(
-          (c) {
-            final cName = (c.name ?? '').toLowerCase();
-            final cSlug = (c.slug ?? '').toLowerCase();
-            if (cName == catLower || cSlug == catLower) return true;
-            if (catLower.contains('clean') && (cName.contains('clean') || cSlug.contains('clean'))) return true;
-            if (catLower.contains('care') && (cName.contains('care') || cSlug.contains('care') || cName.contains('giver') || cSlug.contains('giver'))) return true;
-            if (catLower.contains('appliance') && (cName.contains('appliance') || cSlug.contains('appliance') || cName.contains('repair') || cSlug.contains('repair'))) return true;
-            if ((catLower.contains('salon') || catLower.contains('beauty')) &&
-                (cName.contains('salon') || cSlug.contains('salon') || cName.contains('beauty') || cSlug.contains('beauty'))) return true;
-            if (catLower.contains('electr') && (cName.contains('electr') || cSlug.contains('electr'))) return true;
-            if (catLower.contains('plumb') && (cName.contains('plumb') || cSlug.contains('plumb'))) return true;
-            if (catLower.contains('carpent') && (cName.contains('carpent') || cSlug.contains('carpent'))) return true;
-            if (catLower.contains('maid') && (cName.contains('maid') || cSlug.contains('maid'))) return true;
-            return false;
-          },
-          orElse: () => null as dynamic,
-        );
+      if (_selectedCategory != null && _selectedCategory!.trim().isNotEmpty) {
+        final matched = _resolveMatchedCategory(_selectedCategory);
         if (matched != null) {
-          categoryId = matched.id;
-          isPreFiltered = true;
+          categoryParam = (matched.slug != null && matched.slug!.isNotEmpty) ? matched.slug : matched.id;
+        } else {
+          categoryParam = _selectedCategory!.trim().toLowerCase().replaceAll(' ', '-');
         }
+        isPreFiltered = true;
       }
 
       final query = _searchController.text.trim();
-      var results = await Services().api.fetchProductsByCategory(
+      final results = await ZipBizApiService().fetchListings(
         page: 1,
-        categoryId: categoryId,
+        perPage: 50,
+        category: categoryParam,
         search: query.isNotEmpty ? query : null,
       );
 
-      // If server filtered by category ID returned 0 results, fall back to fetching all listings
-      // so client-side taxonomy & keyword matching can find the relevant listings
-      if ((results == null || results.isEmpty) && categoryId != null) {
-        final allResults = await Services().api.fetchProductsByCategory(
-          page: 1,
-          search: query.isNotEmpty ? query : null,
-        );
-        if (allResults != null && allResults.isNotEmpty) {
-          results = allResults;
-          isPreFiltered = false;
-        }
-      }
-
       if (mounted) {
         setState(() {
-          _allServices = results ?? [];
+          _allServices = results;
           _isServerCategoryFiltered = isPreFiltered;
           _isLoading = false;
         });
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _allServices = [];
+          _isLoading = false;
+        });
       }
     }
   }
@@ -239,91 +196,19 @@ class _ZipBizServicesDirectoryScreenState
   List<Product> get _filteredServices {
     var list = _allServices;
 
-    // 1. Category Matching (Only filter client-side if server did not already pre-filter by categoryId)
+    // 1. Strict Category Matching (when not pre-filtered by server)
     if (_selectedCategory != null && _selectedCategory!.isNotEmpty && !_isServerCategoryFiltered) {
-      final cat = _selectedCategory!.trim().toLowerCase();
-
+      final matchedCat = _resolveMatchedCategory(_selectedCategory);
+      final targetSlug = (matchedCat?.slug ?? _selectedCategory!).trim().toLowerCase();
+      final targetName = (matchedCat?.name ?? _selectedCategory!).trim().toLowerCase();
       list = list.where((p) {
         final pCat = (p.categoryName ?? '').toLowerCase().trim();
-        final pType = (p.type ?? '').toLowerCase().trim();
-        final name = (p.name ?? '').toLowerCase();
-        final desc = (p.description ?? '').toLowerCase();
-
-        // 1. Check if any product category object matches
-        final hasCatMatch = p.categories.any((c) {
-          final cName = (c.name ?? '').toLowerCase();
-          final cSlug = (c.slug ?? '').toLowerCase();
-          return cName.contains(cat) || cSlug.contains(cat) || cat.contains(cName) || cat.contains(cSlug);
+        if (pCat == targetName || pCat == targetSlug) return true;
+        return p.categories.any((c) {
+          final cName = (c.name ?? '').toLowerCase().trim();
+          final cSlug = (c.slug ?? '').toLowerCase().trim();
+          return cName == targetName || cSlug == targetSlug;
         });
-        if (hasCatMatch) return true;
-
-        // 2. Check pureTaxonomies safely
-        if (p.pureTaxonomies != null && p.pureTaxonomies is Map) {
-          final pTax = p.pureTaxonomies as Map;
-          for (final taxList in pTax.values) {
-            if (taxList is List) {
-              for (final term in taxList) {
-                if (term is Map) {
-                  final tName = (term['name'] ?? '').toString().toLowerCase();
-                  final tSlug = (term['slug'] ?? '').toString().toLowerCase();
-                  if (tName.contains(cat) || cat.contains(tName) || tSlug.contains(cat) || cat.contains(tSlug)) {
-                    return true;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // 3. Check listingMenu (services offered) safely
-        if (p.listingMenu != null && p.listingMenu!.isNotEmpty) {
-          for (final m in p.listingMenu!) {
-            if (m is ListingMenu) {
-              final mTitle = (m.title ?? '').toLowerCase();
-              if (mTitle.contains(cat) || cat.contains(mTitle)) return true;
-              for (final elem in m.menu) {
-                final eName = (elem.name ?? '').toLowerCase();
-                final eDesc = (elem.description ?? '').toLowerCase();
-                if (eName.contains(cat) || cat.contains(eName) || eDesc.contains(cat)) return true;
-              }
-            } else if (m is Map) {
-              final mTitle = (m['title'] ?? m['menu_title'] ?? '').toString().toLowerCase();
-              if (mTitle.contains(cat) || cat.contains(mTitle)) return true;
-              final elements = m['menu_elements'] ?? m['menu'];
-              if (elements is List) {
-                for (final elem in elements) {
-                  if (elem is Map) {
-                    final eName = (elem['name'] ?? '').toString().toLowerCase();
-                    final eDesc = (elem['description'] ?? '').toString().toLowerCase();
-                    if (eName.contains(cat) || cat.contains(eName) || eDesc.contains(cat)) return true;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // 4. Keyword-specific matching
-        if (cat.contains('electr')) {
-          return pCat.contains('electr') || pType.contains('electr') || name.contains('electr') || desc.contains('electr');
-        } else if (cat.contains('plumb')) {
-          return pCat.contains('plumb') || pType.contains('plumb') || name.contains('plumb') || desc.contains('plumb');
-        } else if (cat.contains('clean')) {
-          return (pCat.contains('clean') || pType.contains('clean') || name.contains('clean') || desc.contains('clean')) &&
-                 !name.contains('maid');
-        } else if (cat.contains('maid')) {
-          return (pCat.contains('maid') || pType.contains('maid') || name.contains('maid') || desc.contains('maid') || name.contains('cook'));
-        } else if (cat.contains('salon') || cat.contains('beauty')) {
-          return pCat.contains('salon') || pCat.contains('beauty') || name.contains('salon') || name.contains('beauty') || name.contains('parlour') || desc.contains('salon') || desc.contains('beauty');
-        } else if (cat.contains('appliance') || cat.contains('repair')) {
-          return pCat.contains('appliance') || pType.contains('appliance') || name.contains('appliance') || name.contains('repair') || name.contains('ac') || desc.contains('appliance') || desc.contains('repair');
-        } else if (cat.contains('carpent')) {
-          return pCat.contains('carpent') || pType.contains('carpent') || name.contains('carpent') || desc.contains('carpent') || name.contains('wood');
-        } else if (cat.contains('care')) {
-          return pCat.contains('care') || pType.contains('care') || name.contains('care') || name.contains('giver') || name.contains('elderly') || desc.contains('care');
-        } else {
-          return pCat.contains(cat) || pType.contains(cat) || name.contains(cat) || desc.contains(cat);
-        }
       }).toList();
     }
 
@@ -603,28 +488,30 @@ class _ZipBizServicesDirectoryScreenState
                                 foregroundColor: Colors.white,
                                 elevation: 0,
                                 padding: const EdgeInsets.symmetric(horizontal: 14),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                alignment: Alignment.center,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
-                              child: const Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.search, size: 16),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      'Search',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.search, size: 16),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Search',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.0,
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -673,93 +560,127 @@ class _ZipBizServicesDirectoryScreenState
                     ),
                     const SizedBox(height: 10),
 
-                    // Categories Grid (4 x 2)
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _categories.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                        childAspectRatio: 0.9,
-                      ),
-                      itemBuilder: (context, index) {
-                        final cat = _categories[index];
-                        final isSelected = (_selectedCategory == cat['name']);
-                        return GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedCategory =
-                                  isSelected ? null : cat['name'];
-                              ZipBizServicesDirectoryScreen.selectedCategoryNotifier.value =
-                                  _selectedCategory;
-                            });
-                            _loadServices();
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 8, horizontal: 4),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? const Color(0xFFFF6B00).withOpacity(0.08)
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isSelected
-                                    ? const Color(0xFFFF6B00)
-                                    : const Color(0xFFE4E2E1),
-                                width: isSelected ? 1.8 : 1.0,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.02),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: cat['bg'] as Color,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    cat['icon'] as IconData,
-                                    color: cat['iconColor'] as Color,
-                                    size: 18,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  cat['name'] as String,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                    color: isSelected
-                                        ? const Color(0xFFFF6B00)
-                                        : const Color(0xFF1B1C1C),
-                                    height: 1.1,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
+                    // Dynamic Website Admin Categories Grid (Synced 1:1 with Home Page)
+                    if (_liveCategories.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE4E2E1)),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            'Loading categories from website...',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF5A4136)),
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      )
+                    else
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _liveCategories.length,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 0.78,
+                        ),
+                        itemBuilder: (context, index) {
+                          final cat = _liveCategories[index];
+                          final catSlug = (cat.slug ?? '').trim();
+                          final catName = (cat.name ?? 'Service').trim();
+                          final catImg = (cat.image ?? '').trim();
+                          final selLower = (_selectedCategory ?? '').trim().toLowerCase();
+                          final isSelected = selLower.isNotEmpty &&
+                              (selLower == catSlug.toLowerCase() || selLower == catName.toLowerCase());
+                          return GestureDetector(
+                            onTap: () {
+                              final nextSel = isSelected ? null : (catSlug.isNotEmpty ? catSlug : catName);
+                              setState(() {
+                                _selectedCategory = nextSel;
+                                ZipBizServicesDirectoryScreen.selectedCategoryNotifier.value = nextSel;
+                              });
+                              _loadServices();
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 8, horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFFFF6B00).withOpacity(0.08)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? const Color(0xFFFF6B00)
+                                      : const Color(0xFFE4E2E1),
+                                  width: isSelected ? 1.8 : 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.02),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 52,
+                                    height: 52,
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? const Color(0xFFFFEDD5)
+                                          : const Color(0xFFFFF4EC),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: catImg.isNotEmpty
+                                        ? FluxImage(
+                                            imageUrl: catImg,
+                                            fit: BoxFit.contain,
+                                            errorWidget: const Icon(
+                                              Icons.category_outlined,
+                                              color: Color(0xFFFF6B00),
+                                              size: 26,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.category_outlined,
+                                            color: Color(0xFFFF6B00),
+                                            size: 26,
+                                          ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    catName,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      color: isSelected
+                                          ? const Color(0xFFFF6B00)
+                                          : const Color(0xFF1B1C1C),
+                                      height: 1.1,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                   ],
                 ),
               ),
@@ -774,7 +695,7 @@ class _ZipBizServicesDirectoryScreenState
                   children: [
                     Text(
                       _selectedCategory != null
-                          ? '$_selectedCategory Services'
+                          ? '${_resolveMatchedCategory(_selectedCategory)?.name ?? _selectedCategory} Services'
                           : 'All Available Businesses',
                       style: const TextStyle(
                         fontSize: 16,

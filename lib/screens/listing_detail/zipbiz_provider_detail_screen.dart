@@ -41,10 +41,17 @@ class _ZipBizProviderDetailScreenState
   late List<Map<String, dynamic>> _packages;
   final PageController _galleryController = PageController();
   int _galleryPageIndex = 0;
+  List<Map<String, dynamic>> _reviews = [];
+  bool _isLoadingReviews = true;
+  bool _isVerifiedBuyer = false;
+  int _reviewRating = 5;
+  final TextEditingController _reviewCtrl = TextEditingController();
+  bool _isSubmittingReview = false;
 
   @override
   void dispose() {
     _galleryController.dispose();
+    _reviewCtrl.dispose();
     super.dispose();
   }
 
@@ -61,8 +68,9 @@ class _ZipBizProviderDetailScreenState
   Future<void> _loadLiveListingDetail() async {
     final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
     if (listingId <= 0) return;
+    final user = Provider.of<UserModel>(context, listen: false).user;
     try {
-      final data = await ZipBizApiService().getListingDetail(listingId);
+      final data = await ZipBizApiService().getListingDetail(listingId, user: user);
       final hydrated = ZipBizApiService().mapLaravelListingToProduct(data);
       if (!mounted) return;
       setState(() {
@@ -81,9 +89,74 @@ class _ZipBizProviderDetailScreenState
         if ((hydrated.location ?? '').isNotEmpty) {
           widget.product.location = hydrated.location;
         }
+        widget.product.averageRating = hydrated.averageRating;
+        widget.product.ratingCount = hydrated.ratingCount;
+        widget.product.totalReview = hydrated.totalReview;
+        _isVerifiedBuyer = data['is_verified_buyer'] == true;
         _initPackages();
       });
     } catch (_) {}
+    _loadReviews();
+  }
+
+  Future<void> _loadReviews() async {
+    final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+    if (listingId <= 0) {
+      if (mounted) setState(() => _isLoadingReviews = false);
+      return;
+    }
+    final user = Provider.of<UserModel>(context, listen: false).user;
+    try {
+      final res = await ZipBizApiService().getListingReviews(listingId, user: user);
+      if (!mounted) return;
+      final rawList = (res['data'] as List? ?? []);
+      setState(() {
+        _reviews = rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        if (res['is_verified_buyer'] == true) {
+          _isVerifiedBuyer = true;
+        }
+        _isLoadingReviews = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingReviews = false);
+    }
+  }
+
+  Future<void> _submitReview() async {
+    final user = Provider.of<UserModel>(context, listen: false).user;
+    final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+    if (user == null || listingId <= 0) return;
+    final comment = _reviewCtrl.text.trim();
+    if (comment.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please write your review comment before submitting.')),
+      );
+      return;
+    }
+    setState(() => _isSubmittingReview = true);
+    try {
+      await ZipBizApiService().submitListingReview(
+        user: user,
+        listingId: listingId,
+        rating: _reviewRating,
+        comment: comment,
+      );
+      _reviewCtrl.clear();
+      await _loadReviews();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Thank you! Your verified review has been published.'), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmittingReview = false);
+    }
   }
 
   void _checkBookingStatus() async {
@@ -357,26 +430,33 @@ class _ZipBizProviderDetailScreenState
       ];
     }
 
-    // Default select first package
-    if (_packages.isNotEmpty) {
-      final first = _packages.first;
-      _selectedPackageNames.add(first['name']);
-      _totalSelectedPrice = first['price'];
+    // Recompute selected total (never auto-select any service by default)
+    _totalSelectedPrice = 0;
+    for (final pkg in _packages) {
+      if (_selectedPackageNames.contains(pkg['name'])) {
+        _totalSelectedPrice += (pkg['price'] as double);
+      }
     }
   }
 
   void _togglePackage(String name, double price) {
     setState(() {
       if (_selectedPackageNames.contains(name)) {
-        if (_selectedPackageNames.length > 1) {
-          _selectedPackageNames.remove(name);
-          _totalSelectedPrice -= price;
-        }
+        _selectedPackageNames.remove(name);
+        _totalSelectedPrice = (_totalSelectedPrice - price).clamp(0.0, double.infinity);
       } else {
         _selectedPackageNames.add(name);
         _totalSelectedPrice += price;
       }
     });
+    final selectedItems = _packages
+        .where((pkg) => _selectedPackageNames.contains(pkg['name']))
+        .toList();
+    ZipBizCartManager.syncFromSelectedServices(
+      widget.product,
+      selectedItems,
+      context: context,
+    );
   }
 
   @override
@@ -683,16 +763,7 @@ class _ZipBizProviderDetailScreenState
                               )).toList(),
                             ),
                           ),
-                        // Tags
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: const [
-                            ZipBizBadge(text: 'Home Services', variant: ZipBizBadgeVariant.category),
-                            ZipBizBadge(text: 'Verified Tech', variant: ZipBizBadgeVariant.category),
-                            ZipBizBadge(text: 'Top Rated Pro', variant: ZipBizBadgeVariant.topRated),
-                          ],
-                        ),
+
                         const SizedBox(height: 14),
                         // Rating row
                         Container(
@@ -1172,6 +1243,136 @@ class _ZipBizProviderDetailScreenState
                     );
                   },
                 ),
+
+                // Verified Customer Reviews & Write Review (Verified Buyers Only)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Verified Customer Reviews (${_reviews.length})', style: ZipBizTypography.headlineSmall),
+                      Row(
+                        children: [
+                          const Icon(Icons.star, size: 16, color: Color(0xFFF59E0B)),
+                          const SizedBox(width: 4),
+                          Text((p.averageRating ?? 5.0).toStringAsFixed(1), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    children: [
+                      if (_isLoadingReviews)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: ZipBizColors.primaryContainer)),
+                        )
+                      else if (_reviews.isEmpty)
+                        ZipBizCard(
+                          child: Text(
+                            'No reviews yet. Only verified buyers with a completed booking can post a review.',
+                            style: ZipBizTypography.bodySmall,
+                          ),
+                        )
+                      else
+                        ..._reviews.map((rev) {
+                          final uMap = rev['user'] is Map ? rev['user'] as Map : null;
+                          final rName = (uMap?['name'] ?? rev['user_name'] ?? 'Verified Customer').toString();
+                          final rStars = int.tryParse((rev['rating'] ?? '5').toString()) ?? 5;
+                          final rComment = (rev['comment'] ?? '').toString();
+                          return ZipBizCard(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          Text(rName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE8F5E9),
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                            child: const Text('Verified Buyer', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Color(0xFF2E7D32))),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Row(
+                                      children: List.generate(
+                                        rStars.clamp(1, 5),
+                                        (_) => const Icon(Icons.star, size: 13, color: Color(0xFFF59E0B)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (rComment.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(rComment, style: ZipBizTypography.bodySmall),
+                                ],
+                              ],
+                            ),
+                          );
+                        }),
+                      if (_isVerifiedBuyer) ...[
+                        const SizedBox(height: 10),
+                        ZipBizCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Leave a Rating & Review', style: ZipBizTypography.labelLarge.copyWith(fontSize: 14)),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: List.generate(5, (idx) {
+                                  final starVal = idx + 1;
+                                  return IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                    icon: Icon(
+                                      starVal <= _reviewRating ? Icons.star : Icons.star_border,
+                                      color: const Color(0xFFF59E0B),
+                                      size: 28,
+                                    ),
+                                    onPressed: () => setState(() => _reviewRating = starVal),
+                                  );
+                                }),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _reviewCtrl,
+                                minLines: 2,
+                                maxLines: 4,
+                                decoration: InputDecoration(
+                                  hintText: 'Share your experience with this service...',
+                                  filled: true,
+                                  fillColor: const Color(0xFFF9FAFB),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              ZipBizButton(
+                                text: 'Submit Verified Review',
+                                isLoading: _isSubmittingReview,
+                                width: double.infinity,
+                                height: 42,
+                                onPressed: _submitReview,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -1215,8 +1416,14 @@ class _ZipBizProviderDetailScreenState
                         final selectedItems = _packages
                             .where((pkg) => _selectedPackageNames.contains(pkg['name']))
                             .toList();
+                        if (selectedItems.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please tap ADD on at least one service to book.')),
+                          );
+                          return;
+                        }
 
-                        ZipBizCartManager.syncFromSelectedServices(p, selectedItems);
+                        ZipBizCartManager.syncFromSelectedServices(p, selectedItems, context: context);
 
                         Navigator.push(
                           context,

@@ -6,6 +6,7 @@ import '../../screens/booking/zipbiz_booking_flow_screen.dart';
 
 class ZipBizCartItem {
   final String id;
+  final int? serviceId;
   final String title;
   final double price;
   final String duration;
@@ -18,6 +19,7 @@ class ZipBizCartItem {
 
   ZipBizCartItem({
     String? id,
+    this.serviceId,
     String? title,
     String? serviceName,
     required this.price,
@@ -40,25 +42,61 @@ class ZipBizCartManager {
 
   static void addToCart(ZipBizCartItem item, BuildContext context) => addItem(item, context);
 
-  static void syncFromSelectedServices(Product product, List<Map<String, dynamic>> services) {
-    _items.removeWhere((item) => item.product?.id == product.id || (product.id != null && item.listingId == int.tryParse(product.id!)));
+  static bool _clearIfDifferentVendor(int? newListingId, String? newProductId) {
+    if (_items.isEmpty) return false;
+    final first = _items.first;
+    final existingListingId = first.listingId ?? int.tryParse(first.product?.id ?? '');
+    final incomingId = newListingId ?? int.tryParse(newProductId ?? '');
+    if (existingListingId != null && incomingId != null && existingListingId != incomingId) {
+      _items.clear();
+      return true;
+    }
+    if (first.product?.id != null && newProductId != null && first.product!.id != newProductId) {
+      _items.clear();
+      return true;
+    }
+    return false;
+  }
+
+  static void syncFromSelectedServices(
+    Product product,
+    List<Map<String, dynamic>> services, {
+    BuildContext? context,
+  }) {
+    final incomingId = int.tryParse(product.id ?? '');
+    final clearedOther = _clearIfDifferentVendor(incomingId, product.id);
+    _items.removeWhere((item) => item.product?.id == product.id || (incomingId != null && item.listingId == incomingId));
     for (final s in services) {
       final name = s['name']?.toString() ?? 'Service';
       final price = (s['price'] is num) ? (s['price'] as num).toDouble() : (double.tryParse(s['price']?.toString() ?? '0') ?? 0.0);
+      final svcId = int.tryParse((s['id'] ?? '').toString());
       _items.add(ZipBizCartItem(
         id: '${product.id}_$name',
+        serviceId: svcId,
         title: name,
         price: price,
         duration: s['duration']?.toString() ?? '60 mins',
+        providerName: product.name,
         product: product,
-        listingId: int.tryParse(product.id ?? ''),
+        listingId: incomingId,
         businessTitle: product.name,
       ));
     }
     cartCountNotifier.value = _items.length;
+    if (clearedOther && context != null && services.isNotEmpty) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Previous vendor cart cleared. Added service from ${product.name ?? "provider"}.'),
+          backgroundColor: ZipBizColors.primaryContainer,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   static void addItem(ZipBizCartItem item, BuildContext context) {
+    final clearedOther = _clearIfDifferentVendor(item.listingId, item.product?.id);
     // Avoid duplicate service additions of same item
     final exists = _items.any((i) => i.id == item.id);
     if (!exists) {
@@ -75,7 +113,9 @@ class ZipBizCartManager {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '${item.title} added to cart!',
+                clearedOther
+                    ? 'Cleared other provider cart & added ${item.title}!'
+                    : '${item.title} added to cart!',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -257,8 +297,10 @@ class ZipBizCartManager {
                                     product: first.product!,
                                     totalPrice: totalPrice,
                                     selectedPackages: _items.map((i) => {
+                                      if (i.serviceId != null) 'id': i.serviceId,
                                       'name': i.title,
                                       'price': i.price,
+                                      'duration': i.duration,
                                     }).toList(),
                                   ),
                                 ),

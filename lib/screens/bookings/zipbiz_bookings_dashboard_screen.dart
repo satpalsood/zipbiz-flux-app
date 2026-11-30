@@ -11,6 +11,7 @@ import '../../models/entities/listing_booking.dart';
 import '../../models/user_model.dart';
 import '../../routes/flux_navigate.dart';
 import '../../services/index.dart';
+import '../../services/service_config.dart';
 import '../../widgets/common/zipbiz_badge.dart';
 import '../../widgets/common/zipbiz_button.dart';
 import '../../widgets/common/zipbiz_card.dart';
@@ -74,46 +75,17 @@ class _ZipBizBookingsDashboardScreenState
 
     setState(() => _isLoading = true);
     try {
-      List<ListingBooking> list1 = [];
-      try {
-        final res = await Services().api.getBooking(userId: user.id, page: 1, perPage: 50);
-        if (res != null) {
-          list1 = res;
-        }
-      } catch (_) {}
-
-      List<dynamic> list2Raw = [];
-      try {
-        final res = await ZipBizApiService().getCustomerBookings(user: user, status: 'all');
-        list2Raw = res;
-      } catch (_) {}
-
-      final mergedBookings = <String, ListingBooking>{};
-      for (final b in list1) {
-        final key = (b.id != null && b.id!.isNotEmpty && b.id != '0') ? b.id! : (b.orderId ?? UniqueKey().toString());
-        mergedBookings[key] = b;
-      }
+      final list2Raw = await ZipBizApiService().getCustomerBookings(user: user, status: 'all');
+      final parsed = <ListingBooking>[];
       for (final item in list2Raw) {
         if (item is Map) {
-          final b = ListingBooking.fromJson(item);
-          final key = (b.id != null && b.id!.isNotEmpty && b.id != '0') ? b.id! : (b.orderId ?? UniqueKey().toString());
-          if (mergedBookings.containsKey(key)) {
-            final existing = mergedBookings[key]!;
-            if ((existing.startOtp == null || existing.startOtp!.isEmpty) && b.startOtp != null) {
-              existing.startOtp = b.startOtp;
-            }
-            if ((existing.finishOtp == null || existing.finishOtp!.isEmpty) && b.finishOtp != null) {
-              existing.finishOtp = b.finishOtp;
-            }
-          } else {
-            mergedBookings[key] = b;
-          }
+          parsed.add(ListingBooking.fromJson(item));
         }
       }
 
       if (mounted) {
         setState(() {
-          _allBookings = mergedBookings.values.toList();
+          _allBookings = parsed;
           _isLoading = false;
         });
         _refreshController.refreshCompleted();
@@ -410,20 +382,22 @@ class _ZipBizBookingsDashboardScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(booking.title ?? 'Home Service Appointment', style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
+                      Text(booking.title ?? 'Service Booking', style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
+                      if ((booking.vendorName ?? '').isNotEmpty)
+                        Text('Partner: ${booking.vendorName}', style: ZipBizTypography.bodySmall.copyWith(fontSize: 11.5, color: Colors.grey.shade700)),
                       const SizedBox(height: 3),
                       Row(
                         children: [
-                          Text('₹${booking.price ?? '499'}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16, color: ZipBizColors.primary, fontWeight: FontWeight.bold)),
+                          Text('₹${booking.totalPrice > 0 ? booking.totalPrice.toStringAsFixed(0) : (booking.price ?? '0')}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16, color: ZipBizColors.primary, fontWeight: FontWeight.bold)),
                           const SizedBox(width: 8),
                           Builder(
                             builder: (context) {
-                              final isPaid = (booking.paymentMethod?.toLowerCase() == 'razorpay' &&
-                                  (booking.orderStatus == 'completed' ||
-                                      booking.orderStatus == 'processing' ||
-                                      status.contains('PAID') ||
-                                      status.contains('CONFIRM')));
-                              final paymentText = isPaid ? 'Paid Online' : 'Payment Pending';
+                              final paySt = (booking.orderStatus ?? '').toLowerCase();
+                              final isPaid = paySt == 'paid' || booking.balanceDue <= 0 && booking.advancePaid > 0;
+                              final isPartial = paySt == 'partially_paid' || (booking.advancePaid > 0 && booking.balanceDue > 0);
+                              final paymentText = isPaid
+                                  ? 'Paid'
+                                  : (isPartial ? 'Due ₹${booking.balanceDue.toStringAsFixed(0)}' : 'Unpaid');
                               final paymentColor = isPaid ? ZipBizColors.statusOpen : const Color(0xFFF59E0B);
                               return Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -508,22 +482,17 @@ class _ZipBizBookingsDashboardScreenState
   }
 
   void _showBookingDetailsDialog(ListingBooking booking) {
-    final oId = int.tryParse(booking.orderId?.toString() ?? '') ?? 0;
-    final bIdVal = int.tryParse(booking.id?.toString() ?? '') ?? 0;
-    final seed = oId > 0 ? oId : (bIdVal > 0 ? bIdVal : 1000);
     final startOtp = (booking.startOtp != null && booking.startOtp!.trim().isNotEmpty)
         ? booking.startOtp!.trim()
-        : ((seed * 31 + 1729) % 9000 + 1000).toString();
+        : '----';
     final finishOtp = (booking.finishOtp != null && booking.finishOtp!.trim().isNotEmpty)
         ? booking.finishOtp!.trim()
-        : ((seed * 47 + 2468) % 9000 + 1000).toString();
+        : '----';
 
-    final status = (booking.status ?? 'waiting').toUpperCase();
-    final isPaid = (booking.paymentMethod?.toLowerCase() == 'razorpay' &&
-        (booking.orderStatus == 'completed' ||
-            booking.orderStatus == 'processing' ||
-            status.contains('PAID') ||
-            status.contains('CONFIRM')));
+    final status = (booking.status ?? 'pending').toUpperCase();
+    final paySt = (booking.orderStatus ?? '').toLowerCase();
+    final isPaid = paySt == 'paid' || (booking.balanceDue <= 0 && booking.advancePaid > 0);
+    final outstanding = booking.balanceDue > 0 ? booking.balanceDue : booking.totalPrice;
 
     // Address extraction
     String addressStr = 'Mohali / Chandigarh';
@@ -684,24 +653,29 @@ class _ZipBizBookingsDashboardScreenState
                 _buildDetailRow(Icons.calendar_today, 'Date', dateStr),
                 _buildDetailRow(Icons.access_time, 'Timing', timingStr),
                 _buildDetailRow(Icons.hourglass_bottom, 'Duration / Hours', hoursStr),
+                if ((booking.vendorName ?? '').isNotEmpty)
+                  _buildDetailRow(Icons.storefront, 'Service Partner', '${booking.vendorName}${(booking.vendorPhone ?? '').isNotEmpty ? " (${booking.vendorPhone})" : ""}'),
                 _buildDetailRow(Icons.location_on_outlined, 'Service Address', addressStr),
                 const Divider(height: 24),
 
                 // Services Breakdown
                 if (booking.services.isNotEmpty) ...[
-                  Text('SERVICES SELECTED', style: ZipBizTypography.labelSmall.copyWith(letterSpacing: 1.1, color: Colors.grey.shade600)),
+                  Text('SERVICES BOOKED', style: ZipBizTypography.labelSmall.copyWith(letterSpacing: 1.1, color: Colors.grey.shade600)),
                   const SizedBox(height: 8),
-                  ...booking.services.map((s) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(child: Text(s['name'] ?? '', style: ZipBizTypography.bodySmall)),
-                        if ((s['price'] ?? '').isNotEmpty)
-                          Text('₹${s['price']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                      ],
-                    ),
-                  )),
+                  ...booking.services.map((s) {
+                    final qty = s['quantity'] ?? '1';
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(child: Text('${s['name'] ?? ''} x $qty', style: ZipBizTypography.bodySmall)),
+                          if ((s['price'] ?? '').isNotEmpty)
+                            Text('₹${s['price']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        ],
+                      ),
+                    );
+                  }),
                   const Divider(height: 24),
                 ],
 
@@ -711,21 +685,33 @@ class _ZipBizBookingsDashboardScreenState
                 _buildDetailRow(
                   Icons.payment,
                   'Payment Method',
-                  (booking.paymentMethod?.toLowerCase() == 'razorpay') ? 'Razorpay Online' : 'Cash on Delivery (COD)',
+                  (booking.paymentMethod?.toLowerCase() == 'razorpay') ? 'Razorpay Online' : 'Cash on Service (COD)',
                 ),
                 _buildDetailRow(
                   Icons.verified_outlined,
                   'Payment Status',
-                  isPaid ? 'Paid Online' : 'Payment Pending',
+                  isPaid ? 'Paid' : (booking.advancePaid > 0 ? 'Partially Paid' : 'Unpaid'),
                   valueColor: isPaid ? ZipBizColors.statusOpen : const Color(0xFFF59E0B),
                 ),
+                if (booking.servicesSubtotal > 0)
+                  _buildDetailRow(Icons.design_services, 'Services Subtotal', '₹${booking.servicesSubtotal.toStringAsFixed(0)}'),
+                if (booking.vendorFee > 0)
+                  _buildDetailRow(Icons.receipt_long, 'Mandatory Partner Fee', '₹${booking.vendorFee.toStringAsFixed(0)}'),
+                if (booking.platformFee > 0)
+                  _buildDetailRow(Icons.account_balance, 'Platform Fee', '₹${booking.platformFee.toStringAsFixed(0)}'),
+                if (booking.discountAmount > 0)
+                  _buildDetailRow(Icons.local_offer, 'Discount', '-₹${booking.discountAmount.toStringAsFixed(0)}', valueColor: Colors.green.shade700),
                 _buildDetailRow(
                   Icons.currency_rupee,
                   'Total Amount',
-                  '₹${booking.price ?? '499'}',
+                  '₹${booking.totalPrice > 0 ? booking.totalPrice.toStringAsFixed(0) : (booking.price ?? '0')}',
                   isBold: true,
                   valueColor: ZipBizColors.primary,
                 ),
+                if (booking.advancePaid > 0)
+                  _buildDetailRow(Icons.check_circle_outline, 'Paid', '₹${booking.advancePaid.toStringAsFixed(0)}', valueColor: Colors.green.shade700),
+                if (!isPaid && outstanding > 0)
+                  _buildDetailRow(Icons.pending_actions, 'Outstanding Due', '₹${outstanding.toStringAsFixed(0)}', isBold: true, valueColor: ZipBizColors.primaryContainer),
                 const SizedBox(height: 20),
 
                 // Close & Action buttons
@@ -822,7 +808,10 @@ class _ZipBizBookingsDashboardScreenState
 
     try {
       final orderData = await ZipBizApiService().createRazorpayOrder(bId, user);
-      if (kIsWeb) {
+      final rzpOrderId = (orderData['razorpay_order_id'] ?? '').toString();
+      final keyId = (orderData['key_id'] ?? '').toString();
+      final isSimulated = orderData['is_simulated'] == true || keyId.startsWith('rzp_test_mock');
+      if (kIsWeb || isSimulated) {
         final ok = await showDialog<bool>(
           context: context,
           builder: (pCtx) => AlertDialog(
@@ -857,8 +846,8 @@ class _ZipBizBookingsDashboardScreenState
           await ZipBizApiService().verifyRazorpayPayment(
             user: user,
             bookingId: bId,
-            razorpayOrderId: res.orderId ?? '',
-            razorpayPaymentId: res.paymentId ?? '',
+            razorpayOrderId: (res.orderId != null && res.orderId!.isNotEmpty) ? res.orderId! : rzpOrderId,
+            razorpayPaymentId: res.paymentId ?? 'pay_app_$bId',
             razorpaySignature: res.signature ?? '',
           );
           _loadBookings();

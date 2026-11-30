@@ -144,6 +144,7 @@ class ZipBizApiService {
       if (item['features'] != null)
         {'key': '_features', 'value': jsonEncode(item['features'])},
       {'key': '_show_coupons', 'value': item['show_coupons'] == false ? '0' : '1'},
+      {'key': '_is_verified_buyer', 'value': item['is_verified_buyer'] == true ? '1' : '0'},
       if (item['coupons'] != null)
         {'key': '_coupons', 'value': jsonEncode(item['coupons'])},
       if (showFaq && item['faqs'] != null)
@@ -365,23 +366,65 @@ class ZipBizApiService {
     if (response.statusCode == 200) {
       final decoded = jsonDecode(response.body);
       if (decoded['success'] == true) {
-        final userMap = Map<String, dynamic>.from(decoded['data'] ?? {});
-        return _mapLaravelUser(userMap, token);
+        final raw = decoded['data'] ?? decoded['user'];
+        if (raw is Map) {
+          return _mapLaravelUser(Map<String, dynamic>.from(raw), token);
+        }
       }
     }
     return null;
   }
 
-  /// Fetch listing details (with date-aware slots, mandatory fees, FAQs, allow_inquiry_form)
-  Future<Map<String, dynamic>> getListingDetail(dynamic idOrSlug, {String? date}) async {
+  /// Fetch listing details (with date-aware slots, mandatory fees, FAQs, reviews, coupons, verified buyer flag)
+  Future<Map<String, dynamic>> getListingDetail(dynamic idOrSlug, {String? date, User? user}) async {
     final dateQuery = (date != null && date.isNotEmpty) ? '?date=$date' : '';
     final url = Uri.parse('$_baseUrl/listings/$idOrSlug$dateQuery');
-    final response = await http.get(url, headers: {'Accept': 'application/json'});
-    final data = jsonDecode(response.body);
+    final response = await http.get(
+      url,
+      headers: user != null ? _getHeaders(user) : {'Accept': 'application/json'},
+    );
+    final data = _safeJsonDecode(response);
     if (response.statusCode == 200 && data['success'] == true) {
       return Map<String, dynamic>.from(data['data'] ?? {});
     }
     throw Exception(data['message'] ?? 'Failed to load listing details');
+  }
+
+  /// Fetch reviews for a listing (plus is_verified_buyer flag when signed in)
+  Future<Map<String, dynamic>> getListingReviews(int listingId, {User? user}) async {
+    final url = Uri.parse('$_baseUrl/listings/$listingId/reviews');
+    final response = await http.get(
+      url,
+      headers: user != null ? _getHeaders(user) : {'Accept': 'application/json'},
+    );
+    final data = _safeJsonDecode(response);
+    if (response.statusCode == 200 && data['success'] == true) {
+      return data;
+    }
+    return {'success': false, 'data': [], 'is_verified_buyer': false, 'reviews_count': 0};
+  }
+
+  /// Submit a verified buyer review for a listing
+  Future<Map<String, dynamic>> submitListingReview({
+    required User user,
+    required int listingId,
+    required int rating,
+    required String comment,
+  }) async {
+    final url = Uri.parse('$_baseUrl/listings/$listingId/reviews');
+    final response = await http.post(
+      url,
+      headers: _getHeaders(user),
+      body: jsonEncode({
+        'rating': rating,
+        'comment': comment.trim(),
+      }),
+    );
+    final data = _safeJsonDecode(response);
+    if ((response.statusCode == 200 || response.statusCode == 201) && data['success'] == true) {
+      return Map<String, dynamic>.from(data['data'] ?? {});
+    }
+    throw Exception(data['message'] ?? 'Only verified buyers can submit a review.');
   }
 
   /// Validate a coupon code for a listing and subtotal
@@ -579,10 +622,10 @@ class ZipBizApiService {
     });
 
     final response = await http.post(url, headers: _getHeaders(user), body: body);
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      return data['data'] ?? {};
+      return Map<String, dynamic>.from(data['data'] ?? {});
     } else {
       throw Exception(data['message'] ?? 'Failed to initialize payment');
     }
@@ -607,10 +650,10 @@ class ZipBizApiService {
     });
 
     final response = await http.post(url, headers: _getHeaders(user), body: body);
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      return data['data'] ?? {};
+      return Map<String, dynamic>.from(data['data'] ?? {});
     } else {
       throw Exception(data['message'] ?? 'Payment verification failed');
     }
@@ -745,6 +788,22 @@ class ZipBizApiService {
     final response = await http.post(url, headers: _getHeaders(user), body: body);
     final data = jsonDecode(response.body);
     return response.statusCode == 200 && data['success'] == true;
+  }
+
+  /// Customer: Get customer orders (with itemized totals & invoice download link)
+  Future<List<Map<String, dynamic>>> getCustomerOrders({
+    required User user,
+  }) async {
+    final url = Uri.parse('$_baseUrl/customer/orders');
+    final response = await http.get(url, headers: _getHeaders(user));
+    final data = _safeJsonDecode(response);
+
+    if (response.statusCode == 200 && data['success'] == true) {
+      final list = (data['data'] as List?) ?? [];
+      return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } else {
+      throw Exception(data['message'] ?? 'Failed to load orders');
+    }
   }
 
   /// Customer: Get customer bookings (bookings made by user as a customer)

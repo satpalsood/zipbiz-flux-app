@@ -17,6 +17,7 @@ import '../../routes/flux_navigate.dart';
 import '../../services/services.dart';
 import '../../widgets/common/zipbiz_header.dart';
 import '../services/zipbiz_services_directory_screen.dart';
+import '../users/zipbiz_auth_screen.dart';
 
 class ZipBizHomeView extends StatefulWidget {
   final ScrollController? scrollController;
@@ -111,13 +112,16 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
 
     // 1. Fetch Popular Services
     try {
-      final services = await Services().api.fetchProductsLayout(
-        config: {
-          'limit': 10,
-          'orderby': 'popularity',
-          'order': 'desc',
-        },
-      );
+      var services = await ZipBizApiService().fetchListings(perPage: 50);
+      if (services.isEmpty) {
+        services = await Services().api.fetchProductsLayout(
+          config: {
+            'limit': 25,
+            'orderby': 'popularity',
+            'order': 'desc',
+          },
+        ) ?? [];
+      }
       if (mounted) {
         setState(() {
           _popularServices = services ?? [];
@@ -642,28 +646,30 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                     foregroundColor: Colors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    alignment: Alignment.center,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  child: const Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Icon(Icons.search, size: 16),
-                        SizedBox(width: 4),
-                        Text(
-                          'Search',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(Icons.search, size: 16),
+                      SizedBox(width: 4),
+                      Text(
+                        'Search',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          height: 1.0,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -826,13 +832,14 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 crossAxisCount: 4,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 0.86,
+                childAspectRatio: 0.78,
               ),
               itemBuilder: (context, index) {
                 final cat = displayCats[index];
                 final imgUrl = (cat['image'] ?? '').toString();
+                final catSlug = (cat['slug'] ?? '').toString();
                 return GestureDetector(
-                  onTap: () => _navigateToCategory(cat['name'] as String),
+                  onTap: () => _navigateToCategory(catSlug.isNotEmpty ? catSlug : (cat['name'] as String)),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                     decoration: BoxDecoration(
@@ -844,9 +851,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Container(
-                          width: 42,
-                          height: 42,
-                          padding: const EdgeInsets.all(8),
+                          width: 56,
+                          height: 56,
+                          padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
                             color: cat['bg'] as Color,
                             shape: BoxShape.circle,
@@ -858,13 +865,13 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                   errorWidget: Icon(
                                     cat['icon'] as IconData,
                                     color: cat['iconColor'] as Color,
-                                    size: 20,
+                                    size: 28,
                                   ),
                                 )
                               : Icon(
                                   cat['icon'] as IconData,
                                   color: cat['iconColor'] as Color,
-                                  size: 20,
+                                  size: 28,
                                 ),
                         ),
                         const SizedBox(height: 6),
@@ -928,16 +935,44 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // ==========================================
   // 5. SLIDING SECTION: POPULAR SERVICES
   // ==========================================
-  List<Map<String, dynamic>> _extractLiveServices({String? filterKeyword}) {
+  List<Map<String, dynamic>> _extractLiveServices({
+    String? filterKeyword,
+    bool strictCleaningListing = false,
+    bool strictMaidListing = false,
+  }) {
     final results = <Map<String, dynamic>>[];
     final seen = <String>{};
     final allProducts = [..._popularServices, ..._popularProviders];
     for (final p in allProducts) {
       final pName = (p.name ?? '').toLowerCase();
       final pCat = (p.categoryName ?? '').toLowerCase();
-      final listingMatches = filterKeyword == null ||
-          pName.contains(filterKeyword) ||
-          pCat.contains(filterKeyword);
+      final pLink = (p.permalink ?? '').toLowerCase();
+      final catSlugs = p.categories.map((c) => (c.slug ?? '').toLowerCase()).toList();
+
+      bool listingMatches;
+      if (strictCleaningListing) {
+        final isSalon = pName.contains('salon') || pName.contains('groom') || pCat.contains('salon');
+        listingMatches = !isSalon &&
+            (pName.contains('zipbiz cleaning') ||
+                pLink.contains('zipbiz-cleaning') ||
+                pName.contains('cleaning service') ||
+                pCat == 'cleaner' ||
+                catSlugs.contains('cleaner'));
+      } else if (strictMaidListing) {
+        listingMatches = pName.contains('maid') ||
+            pLink.contains('maid') ||
+            pCat == 'maid' ||
+            catSlugs.contains('maid');
+      } else {
+        listingMatches = filterKeyword == null ||
+            pName.contains(filterKeyword) ||
+            pCat.contains(filterKeyword);
+      }
+
+      if ((strictCleaningListing || strictMaidListing) && !listingMatches) {
+        continue;
+      }
+
       final listingImg = (p.imageFeature?.isNotEmpty ?? false)
           ? p.imageFeature!
           : (p.images.isNotEmpty ? p.images.first : '');
@@ -949,7 +984,9 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
           for (final item in items) {
             final title = (item.name ?? '').toString().trim();
             if (title.isEmpty) continue;
-            final svcMatches = listingMatches || title.toLowerCase().contains(filterKeyword ?? '');
+            final svcMatches = (strictCleaningListing || strictMaidListing)
+                ? listingMatches
+                : (listingMatches || title.toLowerCase().contains(filterKeyword ?? ''));
             if (!svcMatches) continue;
             if (!seen.add('${p.id}:$title')) continue;
             final rawPrice = double.tryParse((item.price ?? '0').toString()) ?? 0;
@@ -1545,7 +1582,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 6a. SLIDING SECTION: MAID SERVICES
   // ==========================================
   Widget _buildMaidServicesSlider(BuildContext context, ThemeData theme) {
-    final liveMaid = _extractLiveServices(filterKeyword: 'maid');
+    final liveMaid = _extractLiveServices(strictMaidListing: true);
     final List<Map<String, dynamic>> maidServices = liveMaid.take(10).toList();
     if (maidServices.isEmpty) {
       return const SizedBox.shrink();
@@ -1819,7 +1856,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   // 6b. SLIDING SECTION: DEEP CLEANING SERVICES
   // ==========================================
   Widget _buildDeepCleaningServicesSlider(BuildContext context, ThemeData theme) {
-    final liveClean = _extractLiveServices(filterKeyword: 'clean');
+    final liveClean = _extractLiveServices(strictCleaningListing: true);
     final List<Map<String, dynamic>> cleaningServices = liveClean.take(10).toList();
     if (cleaningServices.isEmpty) {
       return const SizedBox.shrink();
@@ -2332,27 +2369,38 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
               ),
               const SizedBox(height: 12),
               SizedBox(
-                height: 36,
+                height: 38,
                 child: ElevatedButton(
                   onPressed: () {
-                    FluxNavigate.pushNamed(RouteList.register, context: context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const ZipBizAuthScreen(
+                          initialIsSignUp: true,
+                          defaultRole: 'vendor',
+                        ),
+                      ),
+                    );
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFFF6B00),
                     foregroundColor: Colors.white,
                     elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     alignment: Alignment.center,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.center,
-                    children: const [
+                    children: [
                       Text(
                         'Start Now',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, height: 1.1),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, height: 1.0),
                       ),
                       SizedBox(width: 6),
                       Icon(Icons.arrow_forward, size: 14),

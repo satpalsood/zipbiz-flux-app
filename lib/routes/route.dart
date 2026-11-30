@@ -50,10 +50,12 @@ import '../frameworks/listing/screens/booking_history/booking_history_screen.dar
 import '../screens/chat/chat_screen.dart';
 import '../screens/booking/zipbiz_booking_flow_screen.dart';
 import '../screens/bookings/zipbiz_bookings_dashboard_screen.dart';
+import '../screens/bookings/zipbiz_orders_screen.dart';
 import '../screens/chat/zipbiz_chat_screen.dart';
 import '../screens/listing_detail/zipbiz_provider_detail_screen.dart';
 import '../screens/profile/zipbiz_profile_screen.dart';
 import '../screens/services/zipbiz_services_directory_screen.dart';
+import '../screens/users/zipbiz_auth_screen.dart';
 import '../vendor/dashboard/zipbiz_vendor_dashboard_screen.dart';
 import '../services/index.dart';
 import '../services/outside/index.dart';
@@ -63,10 +65,9 @@ class Routes {
 
   static final Map<String, WidgetBuilder> _routes = {
     RouteList.dashboard: (context) => const MainTabs(),
-    RouteList.register: (context) => const RegistrationScreen(),
-    RouteList.login: (context) {
-      return const LoginScreen();
-    },
+    RouteList.register: (context) => const ZipBizAuthScreen(initialIsSignUp: true, defaultRole: 'customer'),
+    RouteList.login: (context) => const ZipBizAuthScreen(initialIsSignUp: false),
+    RouteList.orders: (context) => const ZipBizOrdersScreen(),
     RouteList.loginSMS: (context) {
       final userModel = Provider.of<UserModel>(context, listen: false);
       if (kAdvanceConfig.enableNewSMSLogin) {
@@ -412,21 +413,10 @@ class Routes {
         }
         return _errorRoute();
       case RouteList.orders:
-        final user = settings.arguments;
-        if (user is User) {
-          return _buildRoute(
-            settings,
-            (context) {
-              return ChangeNotifierProvider<ListOrderHistoryModel>(
-                create: (context) => ListOrderHistoryModel(user: user),
-                child: Layout.isDisplayDesktop(context)
-                    ? WebListOrderHistoryScreen()
-                    : ListOrderHistoryScreen(),
-              );
-            },
-          );
-        }
-        return _errorRoute();
+        return _buildRoute(
+          settings,
+          (context) => const ZipBizOrdersScreen(),
+        );
       case RouteList.search:
         final data = settings.arguments;
         bool? boostEngine;

@@ -18,6 +18,7 @@ import '../../widgets/common/zipbiz_badge.dart';
 import '../../widgets/common/zipbiz_button.dart';
 import '../../widgets/common/zipbiz_card.dart';
 import '../../widgets/common/zipbiz_header.dart';
+import '../bookings/zipbiz_orders_screen.dart';
 import 'zipbiz_bookmarks_screen.dart';
 import 'zipbiz_edit_profile_screen.dart';
 
@@ -255,10 +256,20 @@ class _ZipBizProfileScreenState extends State<ZipBizProfileScreen> {
                   ),
                   const Divider(height: 1),
                   _buildListTile(
-                    Icons.receipt_long,
-                    'My Bookings & Orders',
-                    'Track live technician & past invoices',
+                    Icons.calendar_month_outlined,
+                    'My Bookings',
+                    'Track upcoming, completed & cancelled appointments',
                     onTap: () => FluxNavigate.pushNamed(RouteList.bookingHistory, context: context),
+                  ),
+                  const Divider(height: 1),
+                  _buildListTile(
+                    Icons.receipt_long,
+                    'My Orders',
+                    'View order details & download PDF invoices',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const ZipBizOrdersScreen()),
+                    ),
                   ),
                   const Divider(height: 1),
                   _buildListTile(

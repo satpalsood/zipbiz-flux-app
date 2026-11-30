@@ -6,6 +6,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../common/config.dart';
 import '../../common/constants.dart';
 import '../../core/api/zipbiz_api_service.dart';
+import '../../core/state/zipbiz_cart_manager.dart';
 import '../../core/theme/zipbiz_colors.dart';
 import '../../core/theme/zipbiz_typography.dart';
 import '../../models/entities/listing_slots.dart';
@@ -49,8 +50,53 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   final TextEditingController _notesController = TextEditingController();
   final TextEditingController _couponController = TextEditingController();
 
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   Razorpay? _razorpay;
   int? _pendingBookingId;
+  String? _lastRzpOrderId;
+
+  List<Map<String, dynamic>> get _mandatoryFeesList {
+    final out = <Map<String, dynamic>>[];
+    for (final m in widget.product.metaData) {
+      if (m['key'] == '_mandatory_fees') {
+        final raw = m['value'];
+        dynamic decoded = raw;
+        if (raw is String && raw.trim().startsWith('[')) {
+          try {
+            decoded = jsonDecode(raw);
+          } catch (_) {}
+        }
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map && (double.tryParse('${item['price'] ?? 0}') ?? 0) > 0) {
+              out.add(Map<String, dynamic>.from(item));
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  double get _mandatoryFeesTotal {
+    if (_mandatoryFeesList.isNotEmpty) {
+      return _mandatoryFeesList.fold(0.0, (sum, f) => sum + (double.tryParse('${f['price'] ?? 0}') ?? 0.0));
+    }
+    final customFeeMeta = widget.product.metaData.firstWhere(
+      (m) => m['key'] == '_additional_fee_amount' || m['key'] == 'additional_fee_amount' || m['key'] == '_visiting_fee',
+      orElse: () => {},
+    );
+    return double.tryParse(customFeeMeta['value']?.toString() ?? '0') ?? 0.0;
+  }
+
+  double get _minBookingValue {
+    for (final m in widget.product.metaData) {
+      if (m['key'] == '_min_booking_value') {
+        return double.tryParse((m['value'] ?? '0').toString()) ?? 0.0;
+      }
+    }
+    return 0.0;
+  }
   List<Map<String, dynamic>> _availableSlots = [];
   List<Map<String, dynamic>> _savedAddresses = [];
   String? _selectedSavedAddressId;
@@ -247,15 +293,17 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
     setState(() => _isProcessingBooking = true);
     try {
-      // Cryptographic signature verification on WordPress backend
+      final effectiveOrderId = (response.orderId != null && response.orderId!.isNotEmpty)
+          ? response.orderId!
+          : (_lastRzpOrderId ?? '');
       await ZipBizApiService().verifyRazorpayPayment(
         user: user,
         bookingId: _pendingBookingId!,
-        razorpayOrderId: response.orderId ?? '',
-        razorpayPaymentId: response.paymentId ?? '',
+        razorpayOrderId: effectiveOrderId,
+        razorpayPaymentId: response.paymentId ?? 'pay_app_${_pendingBookingId}',
         razorpaySignature: response.signature ?? '',
       );
-
+      ZipBizCartManager.clearCart();
       _showSuccessDialog();
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -289,9 +337,24 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
       return;
     }
 
-    if (_houseController.text.isEmpty) {
+    if (!(_formKey.currentState?.validate() ?? false)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your house/flat address.')),
+        const SnackBar(content: Text('Please fill all required address and contact fields.')),
+      );
+      return;
+    }
+    if (_selectedTimeSlot == null || _selectedTimeSlot!.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select an available arrival time slot.')),
+      );
+      return;
+    }
+    if (_minBookingValue > 0 && widget.totalPrice < _minBookingValue) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Minimum booking value is ₹${_minBookingValue.toStringAsFixed(0)}. Please add more services.'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
@@ -331,11 +394,12 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
       // 2. Handle Payment
       if (_paymentMethod == 'razorpay') {
-        // Create verified Razorpay order server-side
         final orderData = await ZipBizApiService().createRazorpayOrder(bookingId, user);
-        final rzpOrderId = orderData['razorpay_order_id'] as String;
-        final amountPaise = orderData['amount_paise'] as int;
-        final keyId = orderData['key_id'] as String;
+        final rzpOrderId = (orderData['razorpay_order_id'] ?? '').toString();
+        final amountPaise = int.tryParse((orderData['amount_paise'] ?? '0').toString()) ?? 0;
+        final keyId = (orderData['key_id'] ?? '').toString();
+        final isSimulated = orderData['is_simulated'] == true || keyId.startsWith('rzp_test_mock');
+        _lastRzpOrderId = rzpOrderId;
 
         final options = {
           'key': keyId,
@@ -352,12 +416,12 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
           },
         };
 
-        if (kIsWeb || _razorpay == null) {
+        if (kIsWeb || _razorpay == null || isSimulated) {
           final confirmed = await showDialog<bool>(
             context: context,
             builder: (pCtx) => AlertDialog(
               title: const Text('Complete Online Payment'),
-              content: Text('Confirm test online payment of ₹${(amountPaise / 100).toStringAsFixed(0)} for Booking #$bookingId?'),
+              content: Text('Confirm online payment of ₹${(amountPaise / 100).toStringAsFixed(0)} for Booking #$bookingId?'),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(pCtx, false), child: const Text('Cancel')),
                 ElevatedButton(onPressed: () => Navigator.pop(pCtx, true), child: const Text('Pay & Confirm')),
@@ -369,16 +433,17 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
               user: user,
               bookingId: bookingId,
               razorpayOrderId: rzpOrderId,
-              razorpayPaymentId: 'pay_web_${DateTime.now().millisecondsSinceEpoch}',
-              razorpaySignature: 'web_mock_sig',
+              razorpayPaymentId: 'pay_sim_${DateTime.now().millisecondsSinceEpoch}',
+              razorpaySignature: 'sim_verified_sig',
             );
+            ZipBizCartManager.clearCart();
             _showSuccessDialog();
           }
         } else {
           _razorpay!.open(options);
         }
       } else {
-        // COD / Pay on Service
+        ZipBizCartManager.clearCart();
         _showSuccessDialog();
       }
     } catch (e) {
@@ -456,12 +521,13 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
           m['key'] == 'additional_fee_label',
       orElse: () => {},
     );
-    final customFee =
-        double.tryParse(customFeeMeta['value']?.toString() ?? '0') ?? 0.0;
-    final customFeeLabel =
-        customFeeLabelMeta['value']?.toString().isNotEmpty == true
+    final customFee = _mandatoryFeesTotal;
+    final mandatoryList = _mandatoryFeesList;
+    final customFeeLabel = mandatoryList.isNotEmpty
+        ? (mandatoryList.length == 1 ? (mandatoryList.first['title'] ?? 'Mandatory Fee').toString() : 'Mandatory Service Fees')
+        : (customFeeLabelMeta['value']?.toString().isNotEmpty == true
             ? customFeeLabelMeta['value'].toString()
-            : 'Service & Handling Fee';
+            : 'Service & Handling Fee');
     final grandTotal = widget.totalPrice + customFee;
 
     return Scaffold(
@@ -720,7 +786,9 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: ZipBizCard(
-                      child: Column(
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
                         children: [
                           if (_savedAddresses.isNotEmpty) ...[
                             DropdownButtonFormField<String>(
@@ -778,10 +846,11 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             ),
                             const SizedBox(height: 12),
                           ],
-                          TextField(
+                          TextFormField(
                             controller: _houseController,
                             minLines: 1,
                             maxLines: 2,
+                            validator: (v) => (v == null || v.trim().isEmpty) ? 'House/Flat address is required' : null,
                             decoration: InputDecoration(
                               labelText: 'Flat / House No. / Building Name *',
                               labelStyle: const TextStyle(fontSize: 13),
@@ -799,10 +868,11 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          TextField(
+                          TextFormField(
                             controller: _streetController,
                             minLines: 1,
                             maxLines: 2,
+                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Street / Area is required' : null,
                             decoration: InputDecoration(
                               labelText: 'Street / Area / Sector (e.g. Phase 7, Mohali) *',
                               labelStyle: const TextStyle(fontSize: 13),
@@ -841,9 +911,13 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          TextField(
+                          TextFormField(
                             controller: _phoneController,
                             keyboardType: TextInputType.phone,
+                            validator: (v) {
+                              final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                              return digits.length < 10 ? 'Enter a valid 10-digit phone number' : null;
+                            },
                             decoration: InputDecoration(
                               labelText: 'Contact Phone Number *',
                               labelStyle: const TextStyle(fontSize: 13),
@@ -882,6 +956,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             ),
                           ),
                         ],
+                        ),
                       ),
                     ),
                   ),
@@ -970,7 +1045,18 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                               Text('₹${widget.totalPrice.toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
                             ],
                           ),
-                          if (customFee > 0) ...[
+                          if (mandatoryList.isNotEmpty)
+                            ...mandatoryList.map((mf) => Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text((mf['title'] ?? 'Mandatory Fee').toString(), style: ZipBizTypography.bodySmall),
+                                  Text('₹${(double.tryParse('${mf['price'] ?? 0}') ?? 0.0).toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
+                                ],
+                              ),
+                            ))
+                          else if (customFee > 0) ...[
                             const SizedBox(height: 6),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,

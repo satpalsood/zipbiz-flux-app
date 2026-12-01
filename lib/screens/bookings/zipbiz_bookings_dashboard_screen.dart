@@ -5,6 +5,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../common/constants.dart';
 import '../../common/tools.dart';
 import '../../core/api/zipbiz_api_service.dart';
+import '../../core/payment/zipbiz_razorpay_web.dart';
 import '../../core/theme/zipbiz_colors.dart';
 import '../../core/theme/zipbiz_typography.dart';
 import '../../models/entities/listing_booking.dart';
@@ -656,7 +657,6 @@ class _ZipBizBookingsDashboardScreenState
                 const SizedBox(height: 8),
                 _buildDetailRow(Icons.calendar_today, 'Date', dateStr),
                 _buildDetailRow(Icons.access_time, 'Timing', timingStr),
-                _buildDetailRow(Icons.hourglass_bottom, 'Duration / Hours', hoursStr),
                 if (booking.isVendorConfirmed && (booking.vendorName ?? '').isNotEmpty)
                   _buildDetailRow(Icons.storefront, 'Service Partner', '${booking.vendorName}${(booking.vendorPhone ?? '').isNotEmpty ? " (${booking.vendorPhone})" : ""}')
                 else if (!isFinalized)
@@ -829,7 +829,16 @@ class _ZipBizBookingsDashboardScreenState
       final rzpOrderId = (orderData['razorpay_order_id'] ?? '').toString();
       final keyId = (orderData['key_id'] ?? '').toString();
       final isSimulated = orderData['is_simulated'] == true || keyId.startsWith('rzp_test_mock');
-      if (kIsWeb || isSimulated) {
+      final rzpOptions = {
+        'key': keyId,
+        'amount': orderData['amount_paise'],
+        'name': 'ZipBiz Marketplace',
+        'order_id': rzpOrderId,
+        'description': 'Booking #$bId Payment',
+        'prefill': {'email': user.email ?? '', 'contact': user.phoneNumber ?? ''},
+        'theme': {'color': '#FF6B00'},
+      };
+      if (isSimulated) {
         final ok = await showDialog<bool>(
           context: context,
           builder: (pCtx) => AlertDialog(
@@ -858,9 +867,9 @@ class _ZipBizBookingsDashboardScreenState
           await ZipBizApiService().verifyRazorpayPayment(
             user: user,
             bookingId: bId,
-            razorpayOrderId: (orderData['razorpay_order_id'] ?? '').toString(),
-            razorpayPaymentId: 'pay_web_${DateTime.now().millisecondsSinceEpoch}',
-            razorpaySignature: 'web_mock_sig',
+            razorpayOrderId: rzpOrderId,
+            razorpayPaymentId: 'pay_sim_${DateTime.now().millisecondsSinceEpoch}',
+            razorpaySignature: 'sim_mock_sig',
           );
           _loadBookings();
           if (mounted) {
@@ -868,6 +877,32 @@ class _ZipBizBookingsDashboardScreenState
               const SnackBar(content: Text('Payment successful!'), backgroundColor: Colors.green),
             );
           }
+        }
+        return;
+      }
+      if (kIsWeb) {
+        final webResult = await zipbizOpenRazorpayCheckout(rzpOptions);
+        if (webResult['success'] == true) {
+          await ZipBizApiService().verifyRazorpayPayment(
+            user: user,
+            bookingId: bId,
+            razorpayOrderId: (webResult['razorpay_order_id'] ?? rzpOrderId).toString(),
+            razorpayPaymentId: (webResult['razorpay_payment_id'] ?? '').toString(),
+            razorpaySignature: (webResult['razorpay_signature'] ?? '').toString(),
+          );
+          _loadBookings();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Payment successful!'), backgroundColor: Colors.green),
+            );
+          }
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text((webResult['message'] ?? 'Payment cancelled').toString()),
+              backgroundColor: Colors.red,
+            ),
+          );
         }
         return;
       }
@@ -905,15 +940,7 @@ class _ZipBizBookingsDashboardScreenState
           );
         }
       });
-      rzp.open({
-        'key': orderData['key_id'],
-        'amount': orderData['amount_paise'],
-        'name': 'ZipBiz Marketplace',
-        'order_id': orderData['razorpay_order_id'],
-        'description': 'Booking #$bId Payment',
-        'prefill': {'email': user.email ?? '', 'contact': user.phoneNumber ?? ''},
-        'theme': {'color': '#4A1D96'},
-      });
+      rzp.open(rzpOptions);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

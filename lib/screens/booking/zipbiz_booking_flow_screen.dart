@@ -6,6 +6,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../common/config.dart';
 import '../../common/constants.dart';
 import '../../core/api/zipbiz_api_service.dart';
+import '../../core/payment/zipbiz_razorpay_web.dart';
 import '../../core/state/zipbiz_cart_manager.dart';
 import '../../core/theme/zipbiz_colors.dart';
 import '../../core/theme/zipbiz_typography.dart';
@@ -509,7 +510,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
           },
         };
 
-        if (kIsWeb || _razorpay == null || isSimulated) {
+        if (isSimulated) {
           final confirmed = await showDialog<bool>(
             context: context,
             builder: (pCtx) => AlertDialog(
@@ -545,8 +546,39 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
             ZipBizCartManager.clearCart();
             _showSuccessDialog();
           }
-        } else {
+        } else if (kIsWeb) {
+          final webResult = await zipbizOpenRazorpayCheckout(options);
+          if (webResult['success'] == true) {
+            await ZipBizApiService().verifyRazorpayPayment(
+              user: user,
+              bookingId: bookingId,
+              razorpayOrderId: (webResult['razorpay_order_id'] ?? rzpOrderId).toString(),
+              razorpayPaymentId: (webResult['razorpay_payment_id'] ?? '').toString(),
+              razorpaySignature: (webResult['razorpay_signature'] ?? '').toString(),
+            );
+            ZipBizCartManager.clearCart();
+            _showSuccessDialog();
+          } else {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text((webResult['message'] ?? 'Payment was cancelled or failed.').toString()),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          }
+        } else if (_razorpay != null) {
           _razorpay!.open(options);
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Online payment gateway is unavailable on this device.'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
         }
       } else {
         ZipBizCartManager.clearCart();

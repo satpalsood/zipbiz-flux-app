@@ -10,7 +10,61 @@
   <meta name="google-signin-client_id" content="412823237422-b8qlfuhetki7tkr58a9jdfla1da0uji7.apps.googleusercontent.com">
   <script type="application/javascript" src="assets/packages/flutter_inappwebview_web/assets/web/web_support.js"
     defer></script>
-  <script src="notification.js"></script> 
+  <script src="notification.js"></script>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <script>
+    window.zipbizOpenRazorpay = function(optionsJson) {
+      return new Promise(function(resolve) {
+        try {
+          if (typeof Razorpay === 'undefined') {
+            resolve(JSON.stringify({
+              success: false,
+              message: 'Razorpay Checkout SDK could not load. Please check your internet connection.'
+            }));
+            return;
+          }
+          var opts = JSON.parse(optionsJson);
+          var settled = false;
+          var lastError = '';
+          opts.handler = function(response) {
+            if (settled) return;
+            settled = true;
+            resolve(JSON.stringify({
+              success: true,
+              razorpay_order_id: response.razorpay_order_id || opts.order_id || '',
+              razorpay_payment_id: response.razorpay_payment_id || '',
+              razorpay_signature: response.razorpay_signature || ''
+            }));
+          };
+          opts.modal = opts.modal || {};
+          var userOnDismiss = opts.modal.ondismiss;
+          opts.modal.ondismiss = function() {
+            if (typeof userOnDismiss === 'function') {
+              try { userOnDismiss(); } catch (_) {}
+            }
+            if (settled) return;
+            settled = true;
+            resolve(JSON.stringify({
+              success: false,
+              cancelled: true,
+              message: lastError || 'Payment cancelled by user.'
+            }));
+          };
+          var rzp = new Razorpay(opts);
+          rzp.on('payment.failed', function(resp) {
+            var errMsg = (resp && resp.error && (resp.error.description || resp.error.reason)) || 'Payment failed.';
+            lastError = errMsg;
+          });
+          rzp.open();
+        } catch (e) {
+          resolve(JSON.stringify({
+            success: false,
+            message: (e && e.message) ? e.message : 'Unable to open Razorpay Checkout.'
+          }));
+        }
+      });
+    };
+  </script>
 
   <!-- STEP 2: Initialize Firebase with configuration -->
   <script>

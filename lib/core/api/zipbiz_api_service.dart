@@ -512,6 +512,20 @@ class ZipBizApiService {
     throw Exception(data['message'] ?? 'Failed to save address');
   }
 
+  List<Map<String, dynamic>> _serializeSelectedServices(List<dynamic> services) {
+    return services.map<Map<String, dynamic>>((s) {
+      if (s is Map) {
+        return {
+          if (s['id'] != null) 'id': int.tryParse(s['id'].toString()) ?? s['id'],
+          'name': (s['name'] ?? s['title'] ?? 'Service').toString(),
+          'price': double.tryParse((s['price'] ?? '0').toString()) ?? 0.0,
+          'quantity': int.tryParse((s['quantity'] ?? s['qty'] ?? '1').toString()) ?? 1,
+        };
+      }
+      return {'id': s, 'quantity': 1};
+    }).toList();
+  }
+
   /// Create booking with server-side pricing, fees, coupons, and slot capacity validation
   Future<Map<String, dynamic>> createBooking({
     required User user,
@@ -526,19 +540,13 @@ class ZipBizApiService {
     String? couponCode,
     bool saveNewAddress = false,
     String? newAddressLabel,
+    String? razorpayOrderId,
+    String? razorpayPaymentId,
+    String? razorpaySignature,
+    bool requireVerifiedPayment = false,
   }) async {
     final url = Uri.parse('$_baseUrl/bookings');
-    final selectedServices = services.map((s) {
-      if (s is Map) {
-        return {
-          if (s['id'] != null) 'id': int.tryParse(s['id'].toString()) ?? s['id'],
-          'name': (s['name'] ?? s['title'] ?? 'Service').toString(),
-          'price': double.tryParse((s['price'] ?? '0').toString()) ?? 0.0,
-          'quantity': int.tryParse((s['quantity'] ?? s['qty'] ?? '1').toString()) ?? 1,
-        };
-      }
-      return {'id': s, 'quantity': 1};
-    }).toList();
+    final selectedServices = _serializeSelectedServices(services);
 
     final rawStreet = (address['street'] ?? address['address_line'] ?? address['address'] ?? '').toString().trim();
     final rawHouse = (address['house'] ?? '').toString().trim();
@@ -569,6 +577,10 @@ class ZipBizApiService {
       if (couponCode != null && couponCode.isNotEmpty) 'coupon_code': couponCode,
       'save_new_address': saveNewAddress,
       if (newAddressLabel != null && newAddressLabel.isNotEmpty) 'new_address_label': newAddressLabel,
+      if (razorpayOrderId != null && razorpayOrderId.isNotEmpty) 'razorpay_order_id': razorpayOrderId,
+      if (razorpayPaymentId != null && razorpayPaymentId.isNotEmpty) 'razorpay_payment_id': razorpayPaymentId,
+      if (razorpaySignature != null && razorpaySignature.isNotEmpty) 'razorpay_signature': razorpaySignature,
+      if (requireVerifiedPayment) 'require_verified_payment': true,
     });
 
     final response = await http.post(url, headers: _getHeaders(user), body: body);
@@ -634,7 +646,39 @@ class ZipBizApiService {
     }
   }
 
-  /// Create Razorpay order server-side
+  /// Create Razorpay order server-side before creating booking (online checkout)
+  Future<Map<String, dynamic>> createRazorpayCheckoutOrder({
+    required User user,
+    required int listingId,
+    required String date,
+    required String timeSlot,
+    required List<dynamic> services,
+    required String paymentMode,
+    String? couponCode,
+  }) async {
+    final url = Uri.parse('$_baseUrl/payment/create-order');
+    final body = jsonEncode({
+      'listing_id': listingId,
+      'booking_date': date,
+      'time_slot': timeSlot,
+      'selected_services': _serializeSelectedServices(services),
+      'payment_mode': paymentMode,
+      if (couponCode != null && couponCode.isNotEmpty) 'coupon_code': couponCode,
+      'user_id': user.id,
+      'cookie': user.cookie,
+    });
+
+    final response = await http.post(url, headers: _getHeaders(user), body: body);
+    final data = _safeJsonDecode(response);
+
+    if (response.statusCode == 200 && data['success'] == true) {
+      return Map<String, dynamic>.from(data['data'] ?? {});
+    } else {
+      throw Exception(data['message'] ?? 'Failed to initialize payment');
+    }
+  }
+
+  /// Create Razorpay order server-side for an existing unpaid booking
   Future<Map<String, dynamic>> createRazorpayOrder(int bookingId, User user) async {
     final url = Uri.parse('$_baseUrl/payment/create-order');
     final body = jsonEncode({

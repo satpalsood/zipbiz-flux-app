@@ -381,28 +381,71 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     super.dispose();
   }
 
+  Map<String, dynamic> _buildBookingAddressPayload() {
+    return {
+      'house': _houseController.text.trim(),
+      'street': _houseController.text.trim(),
+      'area': _streetController.text.trim(),
+      'landmark': _landmarkController.text.trim(),
+      'phone': _phoneController.text.trim(),
+      'city': 'Mohali / Chandigarh',
+    };
+  }
+
+  Future<void> _finalizeVerifiedOnlineBooking(
+    User user, {
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  }) async {
+    final formattedDate = DateFormat('yyyy-MM-dd').format(_selectedDate);
+    final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+    final bookingResult = await ZipBizApiService().createBooking(
+      user: user,
+      listingId: listingId,
+      date: formattedDate,
+      timeSlot: _selectedTimeSlot ?? _computedSlots.first,
+      services: widget.selectedPackages,
+      address: _buildBookingAddressPayload(),
+      notes: _notesController.text.trim(),
+      paymentMethod: 'razorpay',
+      paymentMode: _onlinePaymentMode,
+      couponCode: _appliedCouponCode,
+      saveNewAddress: _saveNewAddress &&
+          (_selectedSavedAddressId == null || _selectedSavedAddressId == '__new__'),
+      razorpayOrderId: razorpayOrderId,
+      razorpayPaymentId: razorpayPaymentId,
+      razorpaySignature: razorpaySignature,
+      requireVerifiedPayment: true,
+    );
+    _pendingBookingId = bookingResult['booking_id'] as int? ?? 0;
+    ZipBizCartManager.clearCart();
+    if (mounted) {
+      _showSuccessDialog();
+    }
+  }
+
   void _handlePaymentSuccess(PaymentSuccessResponse response) async {
     final user = Provider.of<UserModel>(context, listen: false).user;
-    if (user == null || _pendingBookingId == null) return;
+    if (user == null) return;
 
     setState(() => _isProcessingBooking = true);
     try {
-      final effectiveOrderId = (response.orderId != null && response.orderId!.isNotEmpty)
-          ? response.orderId!
-          : (_lastRzpOrderId ?? '');
-      await ZipBizApiService().verifyRazorpayPayment(
-        user: user,
-        bookingId: _pendingBookingId!,
+      final resOrderId = (response.orderId ?? '').trim();
+      final effectiveOrderId =
+          resOrderId.isNotEmpty ? resOrderId : (_lastRzpOrderId ?? '');
+      await _finalizeVerifiedOnlineBooking(
+        user,
         razorpayOrderId: effectiveOrderId,
-        razorpayPaymentId: response.paymentId ?? 'pay_app_${_pendingBookingId}',
-        razorpaySignature: response.signature ?? '',
+        razorpayPaymentId: (response.paymentId ?? '').trim(),
+        razorpaySignature: (response.signature ?? '').trim(),
       );
-      ZipBizCartManager.clearCart();
-      _showSuccessDialog();
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Payment verification failed: $e'), backgroundColor: Colors.red),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Payment verification failed: $e'), backgroundColor: Colors.red),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isProcessingBooking = false);
     }
@@ -454,44 +497,27 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     }
 
     setState(() => _isProcessingBooking = true);
+    var launchedNativeRzp = false;
 
     try {
       final formattedDate = DateFormat('yyyy-MM-dd').format(_selectedDate);
       final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+      final selectedSlot = _selectedTimeSlot ?? _computedSlots.first;
 
-      final addressMap = {
-        'house': _houseController.text.trim(),
-        'street': _houseController.text.trim(),
-        'area': _streetController.text.trim(),
-        'landmark': _landmarkController.text.trim(),
-        'phone': _phoneController.text.trim(),
-        'city': 'Mohali / Chandigarh',
-      };
-
-      // 1. Create booking on Laravel /api/v1 backend
-      final bookingResult = await ZipBizApiService().createBooking(
-        user: user,
-        listingId: listingId,
-        date: formattedDate,
-        timeSlot: _selectedTimeSlot ?? _computedSlots.first,
-        services: widget.selectedPackages,
-        address: addressMap,
-        notes: _notesController.text.trim(),
-        paymentMethod: _paymentMethod,
-        paymentMode: _paymentMethod == 'razorpay' ? _onlinePaymentMode : 'pay_after_service',
-        couponCode: _appliedCouponCode,
-        saveNewAddress: _saveNewAddress && (_selectedSavedAddressId == null || _selectedSavedAddressId == '__new__'),
-      );
-
-      final bookingId = bookingResult['booking_id'] as int? ?? 0;
-      _pendingBookingId = bookingId;
-
-      // 2. Handle Payment
       if (_paymentMethod == 'razorpay') {
-        final orderData = await ZipBizApiService().createRazorpayOrder(bookingId, user);
-        final rzpOrderId = (orderData['razorpay_order_id'] ?? '').toString();
+        // 1. Initialize Razorpay Order BEFORE creating any booking in the database
+        final orderData = await ZipBizApiService().createRazorpayCheckoutOrder(
+          user: user,
+          listingId: listingId,
+          date: formattedDate,
+          timeSlot: selectedSlot,
+          services: widget.selectedPackages,
+          paymentMode: _onlinePaymentMode,
+          couponCode: _appliedCouponCode,
+        );
+        final rzpOrderId = (orderData['razorpay_order_id'] ?? '').toString().trim();
         final amountPaise = int.tryParse((orderData['amount_paise'] ?? '0').toString()) ?? 0;
-        final keyId = (orderData['key_id'] ?? '').toString();
+        final keyId = (orderData['key_id'] ?? '').toString().trim();
         final isSimulated = orderData['is_simulated'] == true || keyId.startsWith('rzp_test_mock');
         _lastRzpOrderId = rzpOrderId;
 
@@ -515,7 +541,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
             context: context,
             builder: (pCtx) => AlertDialog(
               title: const Text('Complete Online Payment'),
-              content: Text('Confirm online payment of ₹${(amountPaise / 100).toStringAsFixed(0)} for Booking #$bookingId?'),
+              content: Text('Confirm online payment of ₹${(amountPaise / 100).toStringAsFixed(0)}?'),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(pCtx, false),
@@ -536,28 +562,25 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
             ),
           );
           if (confirmed == true) {
-            await ZipBizApiService().verifyRazorpayPayment(
-              user: user,
-              bookingId: bookingId,
+            await _finalizeVerifiedOnlineBooking(
+              user,
               razorpayOrderId: rzpOrderId,
               razorpayPaymentId: 'pay_sim_${DateTime.now().millisecondsSinceEpoch}',
               razorpaySignature: 'sim_verified_sig',
             );
-            ZipBizCartManager.clearCart();
-            _showSuccessDialog();
           }
         } else if (kIsWeb) {
           final webResult = await zipbizOpenRazorpayCheckout(options);
           if (webResult['success'] == true) {
-            await ZipBizApiService().verifyRazorpayPayment(
-              user: user,
-              bookingId: bookingId,
-              razorpayOrderId: (webResult['razorpay_order_id'] ?? rzpOrderId).toString(),
-              razorpayPaymentId: (webResult['razorpay_payment_id'] ?? '').toString(),
-              razorpaySignature: (webResult['razorpay_signature'] ?? '').toString(),
+            final returnedOrder = (webResult['razorpay_order_id'] ?? '').toString().trim();
+            final returnedPayId = (webResult['razorpay_payment_id'] ?? '').toString().trim();
+            final returnedSig = (webResult['razorpay_signature'] ?? '').toString().trim();
+            await _finalizeVerifiedOnlineBooking(
+              user,
+              razorpayOrderId: returnedOrder.isNotEmpty ? returnedOrder : rzpOrderId,
+              razorpayPaymentId: returnedPayId,
+              razorpaySignature: returnedSig,
             );
-            ZipBizCartManager.clearCart();
-            _showSuccessDialog();
           } else {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -569,6 +592,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
             }
           }
         } else if (_razorpay != null) {
+          launchedNativeRzp = true;
           _razorpay!.open(options);
         } else {
           if (mounted) {
@@ -581,15 +605,35 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
           }
         }
       } else {
+        // Pay After Service (COD / Doorstep UPI): create booking immediately
+        final bookingResult = await ZipBizApiService().createBooking(
+          user: user,
+          listingId: listingId,
+          date: formattedDate,
+          timeSlot: selectedSlot,
+          services: widget.selectedPackages,
+          address: _buildBookingAddressPayload(),
+          notes: _notesController.text.trim(),
+          paymentMethod: 'cod',
+          paymentMode: 'pay_after_service',
+          couponCode: _appliedCouponCode,
+          saveNewAddress: _saveNewAddress &&
+              (_selectedSavedAddressId == null || _selectedSavedAddressId == '__new__'),
+        );
+        _pendingBookingId = bookingResult['booking_id'] as int? ?? 0;
         ZipBizCartManager.clearCart();
         _showSuccessDialog();
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Booking error: $e'), backgroundColor: Colors.red),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Booking error: $e'), backgroundColor: Colors.red),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _isProcessingBooking = false);
+      if (mounted && !launchedNativeRzp) {
+        setState(() => _isProcessingBooking = false);
+      }
     }
   }
 

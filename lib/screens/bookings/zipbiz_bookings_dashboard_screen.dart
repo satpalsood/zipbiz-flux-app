@@ -883,12 +883,15 @@ class _ZipBizBookingsDashboardScreenState
       if (kIsWeb) {
         final webResult = await zipbizOpenRazorpayCheckout(rzpOptions);
         if (webResult['success'] == true) {
+          final returnedOrder = (webResult['razorpay_order_id'] ?? '').toString().trim();
+          final returnedPayId = (webResult['razorpay_payment_id'] ?? '').toString().trim();
+          final returnedSig = (webResult['razorpay_signature'] ?? '').toString().trim();
           await ZipBizApiService().verifyRazorpayPayment(
             user: user,
             bookingId: bId,
-            razorpayOrderId: (webResult['razorpay_order_id'] ?? rzpOrderId).toString(),
-            razorpayPaymentId: (webResult['razorpay_payment_id'] ?? '').toString(),
-            razorpaySignature: (webResult['razorpay_signature'] ?? '').toString(),
+            razorpayOrderId: returnedOrder.isNotEmpty ? returnedOrder : rzpOrderId,
+            razorpayPaymentId: returnedPayId,
+            razorpaySignature: returnedSig,
           );
           _loadBookings();
           if (mounted) {

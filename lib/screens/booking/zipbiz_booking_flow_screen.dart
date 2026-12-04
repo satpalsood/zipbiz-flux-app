@@ -12,6 +12,7 @@ import '../../core/theme/zipbiz_colors.dart';
 import '../../core/theme/zipbiz_typography.dart';
 import '../../models/entities/listing_slots.dart';
 import '../../models/entities/product.dart';
+import '../../models/entities/user.dart';
 import '../../models/user_model.dart';
 import '../../routes/flux_navigate.dart';
 import '../../widgets/common/zipbiz_badge.dart';

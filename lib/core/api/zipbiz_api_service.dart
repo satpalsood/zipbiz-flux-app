@@ -125,10 +125,30 @@ class ZipBizApiService {
     final displayPrice = effectiveMinPrice > 0 ? effectiveMinPrice.toStringAsFixed(0) : '0';
 
     final friendlyAddr = (item['friendly_address'] ?? item['address'] ?? '').toString();
+    final rawLocationsList = (item['locations'] is List) ? (item['locations'] as List) : [];
+    final locationEntries = <Map<String, dynamic>>[];
+    for (final loc in rawLocationsList) {
+      if (loc is Map) {
+        locationEntries.add({
+          'id': loc['id'],
+          'name': (loc['name'] ?? '').toString(),
+          'slug': (loc['slug'] ?? '').toString(),
+        });
+      }
+    }
+    if (locationEntries.isEmpty && item['location'] is Map) {
+      final loc = item['location'] as Map;
+      locationEntries.add({
+        'id': loc['id'],
+        'name': (loc['name'] ?? '').toString(),
+        'slug': (loc['slug'] ?? '').toString(),
+      });
+    }
     final showFaq = item['show_faq'] != false && item['show_faqs'] != false;
     final isAccepting = item['effective_accepting_orders'] != false && item['is_accepting_orders'] != false;
     final metaData = <Map<String, dynamic>>[
       {'key': '_friendly_address', 'value': friendlyAddr},
+      {'key': '_locations', 'value': jsonEncode(locationEntries)},
       {'key': '_logo_url', 'value': logoUrl},
       {'key': '_listing_type', 'value': item['listing_type'] ?? 'doorstep'},
       {'key': '_min_booking_value', 'value': minBookingVal.toString()},
@@ -223,6 +243,20 @@ class ZipBizApiService {
           .map((e) => mapLaravelListingToProduct(Map<String, dynamic>.from(e)))
           .toList();
     }
+    return [];
+  }
+
+  /// Fetch admin-configured service areas from Laravel /api/v1/locations
+  Future<List<Map<String, dynamic>>> fetchLocations() async {
+    try {
+      final uri = Uri.parse('$_baseUrl/locations');
+      final response = await http.get(uri, headers: {'Accept': 'application/json'});
+      if (response.statusCode == 200) {
+        final decoded = _safeJsonDecode(response);
+        final list = decoded['data'] is List ? (decoded['data'] as List) : [];
+        return list.whereType<Map>().map((l) => Map<String, dynamic>.from(l)).toList();
+      }
+    } catch (_) {}
     return [];
   }
 

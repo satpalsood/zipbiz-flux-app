@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:provider/provider.dart';
@@ -37,20 +38,9 @@ class ZipBizServicesDirectoryScreen extends StatefulWidget {
 
 class _ZipBizServicesDirectoryScreenState
     extends State<ZipBizServicesDirectoryScreen> {
-  // Region Selection (matches Home Screen)
-  String _selectedRegion = 'All Areas (Tricity)';
-  final List<String> _regions = const [
-    'All Areas (Tricity)',
-    'Mohali (SAS Nagar)',
-    'Chandigarh (All Sectors)',
-    'Panchkula',
-    'Zirakpur & VIP Road',
-    'Kharar & Sunny Enclave',
-    'New Chandigarh',
-    'Pinjore',
-    'Kalka',
-    'Dera Bassi',
-  ];
+  // Region Selection (Strictly synced with Admin /api/v1/locations)
+  String _selectedRegion = ZipBizLocationState.selectedLocation.value;
+  String? _selectedRegionSlug = ZipBizLocationState.selectedLocationSlug.value;
 
   final TextEditingController _searchController = TextEditingController();
   String? _selectedCategory;
@@ -62,6 +52,8 @@ class _ZipBizServicesDirectoryScreenState
   @override
   void initState() {
     super.initState();
+    ZipBizLocationState.selectedLocation.addListener(_onLocationChanged);
+    ZipBizLocationState.loadAdminLocations();
     ZipBizServicesDirectoryScreen.selectedCategoryNotifier
         .addListener(_onCategoryNotifierChanged);
     ZipBizServicesDirectoryScreen.selectedSearchNotifier
@@ -84,6 +76,7 @@ class _ZipBizServicesDirectoryScreenState
 
   @override
   void dispose() {
+    ZipBizLocationState.selectedLocation.removeListener(_onLocationChanged);
     ZipBizServicesDirectoryScreen.selectedCategoryNotifier
         .removeListener(_onCategoryNotifierChanged);
     ZipBizServicesDirectoryScreen.selectedSearchNotifier
@@ -92,6 +85,19 @@ class _ZipBizServicesDirectoryScreenState
         .removeListener(_onBookingAvailabilityChanged);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onLocationChanged() {
+    if (!mounted) return;
+    final nextName = ZipBizLocationState.selectedLocation.value;
+    final nextSlug = ZipBizLocationState.selectedLocationSlug.value;
+    if (nextName != _selectedRegion || nextSlug != _selectedRegionSlug) {
+      setState(() {
+        _selectedRegion = nextName;
+        _selectedRegionSlug = nextSlug;
+      });
+      _loadServices();
+    }
   }
 
   void _onSearchNotifierChanged() {
@@ -169,10 +175,17 @@ class _ZipBizServicesDirectoryScreenState
       }
 
       final query = _searchController.text.trim();
+      final locSlug = ZipBizLocationState.selectedLocationSlug.value;
+      final locParam = (locSlug != null && locSlug.trim().isNotEmpty)
+          ? locSlug.trim()
+          : (_selectedRegion != 'Select Area' && _selectedRegion.trim().isNotEmpty
+              ? _selectedRegion.trim()
+              : null);
       final results = await ZipBizApiService().fetchListings(
         page: 1,
         perPage: 50,
         category: categoryParam,
+        location: locParam,
         search: query.isNotEmpty ? query : null,
       );
 
@@ -212,45 +225,29 @@ class _ZipBizServicesDirectoryScreenState
       }).toList();
     }
 
-    // 2. Location Filtering
-    final activeLoc = _selectedRegion.toLowerCase().trim();
-    final searchTxt = _searchController.text.toLowerCase().trim();
-    final targetLocStr = searchTxt.contains('mohali') ? 'mohali' :
-                         searchTxt.contains('kharar') ? 'kharar' :
-                         searchTxt.contains('zirakpur') ? 'zirakpur' :
-                         searchTxt.contains('panchkula') ? 'panchkula' :
-                         searchTxt.contains('chandigarh') ? 'chandigarh' :
-                         activeLoc;
-
-    if (!targetLocStr.contains('all areas') && !targetLocStr.contains('all locations') && !targetLocStr.contains('tricity')) {
-      const cities = ['mohali', 'kharar', 'zirakpur', 'panchkula', 'chandigarh', 'pinjore', 'kalka', 'dera bassi'];
-      String? filterCity;
-      for (final c in cities) {
-        if (targetLocStr.contains(c)) {
-          filterCity = c;
-          break;
+    // 2. Strict Location Filtering (only listings registered under the selected Admin service area)
+    final targetName = _selectedRegion.toLowerCase().trim();
+    final targetSlug = (_selectedRegionSlug ?? '').toLowerCase().trim();
+    if (targetName.isNotEmpty && targetName != 'select area') {
+      list = list.where((p) {
+        for (final m in p.metaData) {
+          if (m['key'] == '_locations' && m['value'] != null) {
+            try {
+              final decoded = jsonDecode(m['value'].toString());
+              if (decoded is List && decoded.isNotEmpty) {
+                return decoded.any((loc) {
+                  if (loc is! Map) return false;
+                  final lName = (loc['name'] ?? '').toString().trim().toLowerCase();
+                  final lSlug = (loc['slug'] ?? '').toString().trim().toLowerCase();
+                  return (targetSlug.isNotEmpty && lSlug == targetSlug) || lName == targetName;
+                });
+              }
+            } catch (_) {}
+          }
         }
-      }
-
-      if (filterCity != null) {
-        list = list.where((p) {
-          final loc = (p.location ?? '').toLowerCase();
-          final tagLine = (p.tagLine ?? '').toLowerCase();
-          String metaLoc = '';
-          for (final m in p.metaData) {
-            final k = (m['key'] ?? '').toString().toLowerCase();
-            if (k.contains('address') || k.contains('area') || k.contains('region') || k.contains('location') || k.contains('city')) {
-              metaLoc += ' ${(m['value'] ?? '').toString().toLowerCase()}';
-            }
-          }
-          final combined = '$loc $tagLine $metaLoc'.trim();
-          // Keep listing if it has no explicit conflicting city or matches Tricity/Punjab/Chandigarh/Mohali
-          if (combined.isEmpty || combined.contains('tricity') || combined.contains('all') || combined.contains('punjab') || combined.contains('chandigarh') || combined.contains('mohali') || combined.contains('panchkula')) {
-            return true;
-          }
-          return combined.contains(filterCity!);
-        }).toList();
-      }
+        final loc = (p.location ?? '').toLowerCase();
+        return loc.contains(targetName) || (targetSlug.isNotEmpty && loc.contains(targetSlug));
+      }).toList();
     }
 
     // 3. Comprehensive Keyword Search Matching
@@ -325,31 +322,41 @@ class _ZipBizServicesDirectoryScreenState
                 ),
                 const Divider(height: 1),
                 Expanded(
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: _regions.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 52),
-                    itemBuilder: (context, idx) {
-                      final reg = _regions[idx];
-                      final isSelected = _selectedRegion == reg;
-                      return ListTile(
-                        leading: Icon(
-                          isSelected ? Icons.check_circle : Icons.location_on_outlined,
-                          color: isSelected ? const Color(0xFFFF6B00) : Colors.grey,
-                          size: 22,
-                        ),
-                        title: Text(
-                          reg,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                            color: isSelected ? const Color(0xFFFF6B00) : const Color(0xFF1B1C1C),
-                          ),
-                        ),
-                        onTap: () {
-                          setState(() => _selectedRegion = reg);
-                          Navigator.pop(context);
-                          _loadServices();
+                  child: ValueListenableBuilder<List<Map<String, dynamic>>>(
+                    valueListenable: ZipBizLocationState.adminLocations,
+                    builder: (context, locs, _) {
+                      if (locs.isEmpty) {
+                        return const Center(child: Text('No service areas available'));
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: locs.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1, indent: 52),
+                        itemBuilder: (context, idx) {
+                          final item = locs[idx];
+                          final reg = (item['name'] ?? '').toString().trim();
+                          final slug = (item['slug'] ?? '').toString().trim();
+                          final id = int.tryParse((item['id'] ?? '').toString());
+                          final isSelected = _selectedRegion.trim().toLowerCase() == reg.toLowerCase();
+                          return ListTile(
+                            leading: Icon(
+                              isSelected ? Icons.check_circle : Icons.location_on_outlined,
+                              color: isSelected ? const Color(0xFFFF6B00) : Colors.grey,
+                              size: 22,
+                            ),
+                            title: Text(
+                              reg,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                color: isSelected ? const Color(0xFFFF6B00) : const Color(0xFF1B1C1C),
+                              ),
+                            ),
+                            onTap: () {
+                              Navigator.pop(context);
+                              ZipBizLocationState.setLocation(reg, slug: slug, id: id);
+                            },
+                          );
                         },
                       );
                     },

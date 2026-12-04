@@ -10,44 +10,66 @@ import '../../screens/profile/zipbiz_bookmarks_screen.dart';
 
 class ZipBizLocationState {
   static final ValueNotifier<String> selectedLocation =
-      ValueNotifier<String>('Mohali');
-  static final ValueNotifier<List<String>> savedAddressLabels =
-      ValueNotifier<List<String>>([]);
-  static String? _loadedUserId;
+      ValueNotifier<String>('Select Area');
+  static final ValueNotifier<String?> selectedLocationSlug =
+      ValueNotifier<String?>(null);
+  static final ValueNotifier<int?> selectedLocationId =
+      ValueNotifier<int?>(null);
+  static final ValueNotifier<List<Map<String, dynamic>>> adminLocations =
+      ValueNotifier<List<Map<String, dynamic>>>([]);
+  static bool _isLoading = false;
 
-  static void setLocation(String loc) {
+  static void setLocation(String loc, {String? slug, int? id}) {
+    String? resolvedSlug = slug;
+    int? resolvedId = id;
+    for (final item in adminLocations.value) {
+      final name = (item['name'] ?? '').toString().trim();
+      final itemSlug = (item['slug'] ?? '').toString().trim();
+      if (name.toLowerCase() == loc.trim().toLowerCase() ||
+          (resolvedSlug != null && itemSlug.toLowerCase() == resolvedSlug.trim().toLowerCase())) {
+        resolvedSlug ??= itemSlug;
+        resolvedId ??= int.tryParse((item['id'] ?? '').toString());
+        break;
+      }
+    }
+    selectedLocationSlug.value = resolvedSlug;
+    selectedLocationId.value = resolvedId;
     selectedLocation.value = loc;
   }
 
-  static Future<void> loadForUser(dynamic user) async {
-    if (user == null || user.id == null) return;
-    final uid = user.id.toString();
-    if (_loadedUserId == uid) return;
-    _loadedUserId = uid;
-
-    final billingAddr = (user.billing?.address1 ?? '').toString().trim();
-    if (billingAddr.isNotEmpty) {
-      selectedLocation.value = billingAddr;
-    }
-
+  static Future<void> loadAdminLocations({bool force = false}) async {
+    if (_isLoading) return;
+    if (!force && adminLocations.value.isNotEmpty) return;
+    _isLoading = true;
     try {
-      final addrs = await ZipBizApiService().getSavedAddresses(user);
-      if (addrs.isNotEmpty) {
-        final formatted = addrs
-            .map((a) {
-              final line = (a['address_line'] ?? '').toString().trim();
-              final lbl = (a['label'] ?? '').toString().trim();
-              if (line.isEmpty) return '';
-              return lbl.isNotEmpty ? '$lbl - $line' : line;
-            })
-            .where((s) => s.isNotEmpty)
-            .toList();
-        if (formatted.isNotEmpty) {
-          savedAddressLabels.value = formatted;
-          selectedLocation.value = formatted.first;
+      final locs = await ZipBizApiService().fetchLocations();
+      if (locs.isNotEmpty) {
+        adminLocations.value = locs;
+        final currentName = selectedLocation.value.trim().toLowerCase();
+        final matched = locs.where((l) =>
+            (l['name'] ?? '').toString().trim().toLowerCase() == currentName ||
+            (l['slug'] ?? '').toString().trim().toLowerCase() ==
+                (selectedLocationSlug.value ?? '').trim().toLowerCase());
+        if (matched.isNotEmpty) {
+          final m = matched.first;
+          selectedLocationSlug.value = (m['slug'] ?? '').toString();
+          selectedLocationId.value = int.tryParse((m['id'] ?? '').toString());
+          selectedLocation.value = (m['name'] ?? '').toString();
+        } else {
+          final first = locs.first;
+          selectedLocationSlug.value = (first['slug'] ?? '').toString();
+          selectedLocationId.value = int.tryParse((first['id'] ?? '').toString());
+          selectedLocation.value = (first['name'] ?? 'Mohali').toString();
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isLoading = false;
+    }
+  }
+
+  static Future<void> loadForUser(dynamic user) async {
+    await loadAdminLocations();
   }
 }
 
@@ -299,18 +321,7 @@ class ZipBizTopHeader extends StatelessWidget implements PreferredSizeWidget {
 }
 
 void showZipBizLocationPicker(BuildContext context) {
-  final locations = [
-    'Mohali',
-    'Chandigarh',
-    'Panchkula',
-    'Zirakpur',
-    'Kharar',
-    'New Chandigarh',
-    'Pinjore',
-    'Kalka',
-    'Dera Bassi',
-    'All Locations',
-  ];
+  ZipBizLocationState.loadAdminLocations(force: true);
 
   showModalBottomSheet(
     context: context,
@@ -350,7 +361,7 @@ void showZipBizLocationPicker(BuildContext context) {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Select Your Location',
+                    'Select Service Area',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.bold,
@@ -365,93 +376,69 @@ void showZipBizLocationPicker(BuildContext context) {
               ),
             ),
             const SizedBox(height: 12),
-            // Current GPS Location Button
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: InkWell(
-                onTap: () {
-                  ZipBizLocationState.setLocation('Mohali');
-                  Navigator.pop(ctx);
-                },
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFF672D).withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color: const Color(0xFFFF672D).withOpacity(0.2)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.my_location,
-                          size: 18, color: Color(0xFFFF672D)),
-                      SizedBox(width: 10),
-                      Text(
-                        'Use Current Location (GPS)',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFFF672D),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
             const Divider(height: 1),
-            // Location List
+            // Admin Service Areas List Only
             ConstrainedBox(
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                maxHeight: MediaQuery.of(ctx).size.height * 0.5,
               ),
-              child: ValueListenableBuilder<String>(
-                valueListenable: ZipBizLocationState.selectedLocation,
-                builder: (context, currentLoc, _) {
-                  final saved = ZipBizLocationState.savedAddressLabels.value;
-                  final combined = <String>[
-                    ...saved,
-                    ...locations.where((l) => !saved.contains(l)),
-                  ];
-                  return ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: combined.length,
-                    separatorBuilder: (_, __) =>
-                        const Divider(height: 1, indent: 48),
-                    itemBuilder: (context, index) {
-                      final loc = combined[index];
-                      final isSaved = index < saved.length;
-                      final isSelected = loc == currentLoc;
-                      return ListTile(
-                        leading: Icon(
-                          isSaved ? Icons.home_outlined : Icons.location_on_outlined,
-                          size: 20,
-                          color: isSelected
-                              ? const Color(0xFFFF672D)
-                              : Colors.grey,
+              child: ValueListenableBuilder<List<Map<String, dynamic>>>(
+                valueListenable: ZipBizLocationState.adminLocations,
+                builder: (context, locs, _) {
+                  if (locs.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: Text(
+                          'Loading service areas...',
+                          style: TextStyle(fontSize: 13, color: Colors.grey),
                         ),
-                        title: Text(
-                          loc,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight:
-                                isSelected ? FontWeight.bold : FontWeight.w500,
-                            color: isSelected
-                                ? const Color(0xFFFF672D)
-                                : textColor,
-                          ),
-                        ),
-                        trailing: isSelected
-                            ? const Icon(Icons.check_circle,
-                                size: 18, color: Color(0xFFFF672D))
-                            : null,
-                        dense: true,
-                        onTap: () {
-                          ZipBizLocationState.setLocation(loc);
-                          Navigator.pop(ctx);
+                      ),
+                    );
+                  }
+                  return ValueListenableBuilder<String>(
+                    valueListenable: ZipBizLocationState.selectedLocation,
+                    builder: (context, currentLoc, _) {
+                      return ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: locs.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(height: 1, indent: 48),
+                        itemBuilder: (context, index) {
+                          final item = locs[index];
+                          final name = (item['name'] ?? '').toString().trim();
+                          final slug = (item['slug'] ?? '').toString().trim();
+                          final id = int.tryParse((item['id'] ?? '').toString());
+                          final isSelected = name.toLowerCase() == currentLoc.trim().toLowerCase();
+                          return ListTile(
+                            leading: Icon(
+                              Icons.location_on_outlined,
+                              size: 20,
+                              color: isSelected
+                                  ? const Color(0xFFFF672D)
+                                  : Colors.grey,
+                            ),
+                            title: Text(
+                              name,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight:
+                                    isSelected ? FontWeight.bold : FontWeight.w500,
+                                color: isSelected
+                                    ? const Color(0xFFFF672D)
+                                    : textColor,
+                              ),
+                            ),
+                            trailing: isSelected
+                                ? const Icon(Icons.check_circle,
+                                    size: 18, color: Color(0xFFFF672D))
+                                : null,
+                            dense: true,
+                            onTap: () {
+                              ZipBizLocationState.setLocation(name, slug: slug, id: id);
+                              Navigator.pop(ctx);
+                            },
+                          );
                         },
                       );
                     },

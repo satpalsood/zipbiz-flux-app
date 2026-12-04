@@ -817,21 +817,31 @@ class _ZipBizAddEditListingScreenState
     }
   }
 
-  void _addServiceDialog() {
-    final nameCtrl = TextEditingController();
-    final priceCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final catOptions = <String>[
-      ..._categories,
-      if (_selectedCategory != null && !_categories.contains(_selectedCategory)) _selectedCategory!,
-      'Standard Services',
-    ];
-    String selectedServiceCat = catOptions.first;
-    final customCatCtrl = TextEditingController();
-    bool useCustomCat = false;
-    bool bookable = true;
-    String? uploadedImageUrl;
-    String? uploadedRawPath;
+  void _addServiceDialog({String? prefilledGroup, int? editIndex}) {
+    final editingItem = (editIndex != null && editIndex >= 0 && editIndex < _menuServices.length)
+        ? _menuServices[editIndex]
+        : null;
+    final existingGroups = _menuServices
+        .map((s) => (s['section_title'] ?? '').toString().trim())
+        .where((g) => g.isNotEmpty)
+        .toSet()
+        .toList();
+    final initialGroup = editingItem != null
+        ? (editingItem['section_title'] ?? '').toString().trim()
+        : (prefilledGroup?.trim().isNotEmpty == true
+            ? prefilledGroup!.trim()
+            : (existingGroups.isNotEmpty ? existingGroups.last : ''));
+    final groupCtrl = TextEditingController(text: initialGroup);
+    final nameCtrl = TextEditingController(text: editingItem?['name']?.toString() ?? '');
+    final priceCtrl = TextEditingController(text: editingItem?['price']?.toString() ?? '');
+    final descCtrl = TextEditingController(text: editingItem?['description']?.toString() ?? '');
+    bool bookable = editingItem != null ? (editingItem['bookable'] == true) : true;
+    String? uploadedImageUrl = (editingItem?['image'] ?? '').toString().trim().isNotEmpty
+        ? editingItem!['image'].toString().trim()
+        : null;
+    String? uploadedRawPath = (editingItem?['raw_image'] ?? '').toString().trim().isNotEmpty
+        ? editingItem!['raw_image'].toString().trim()
+        : uploadedImageUrl;
     bool isUploadingSvcPhoto = false;
 
     showDialog(
@@ -839,50 +849,51 @@ class _ZipBizAddEditListingScreenState
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Add Service Package', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: Text(
+            editingItem != null ? 'Edit Service Package' : 'Add Service Package',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DropdownButtonFormField<String>(
-                  value: useCustomCat ? '__custom__' : selectedServiceCat,
+                TextField(
+                  controller: groupCtrl,
+                  onChanged: (_) => setDialogState(() {}),
                   decoration: const InputDecoration(
-                    labelText: 'Service Category *',
+                    labelText: 'Service Group Category *',
+                    hintText: 'e.g. Doors & Windows, Split AC, Deep Clean',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
-                  items: [
-                    ...catOptions.map((c) => DropdownMenuItem(value: c, child: Text(c))),
-                    const DropdownMenuItem(value: '__custom__', child: Text('+ Custom Category Name')),
-                  ],
-                  onChanged: (val) {
-                    setDialogState(() {
-                      if (val == '__custom__') {
-                        useCustomCat = true;
-                      } else if (val != null) {
-                        useCustomCat = false;
-                        selectedServiceCat = val;
-                      }
-                    });
-                  },
                 ),
-                if (useCustomCat) ...[
+                if (existingGroups.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: customCatCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Custom Service Category *',
-                      hintText: 'e.g. Deep Cleaning / Hair Spa',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ...existingGroups.map((g) {
+                        final isSelected = groupCtrl.text.trim().toLowerCase() == g.toLowerCase();
+                        return ChoiceChip(
+                          label: Text(g, style: const TextStyle(fontSize: 11)),
+                          selected: isSelected,
+                          selectedColor: ZipBizColors.primaryContainer.withOpacity(0.18),
+                          onSelected: (_) => setDialogState(() => groupCtrl.text = g),
+                        );
+                      }),
+                      ActionChip(
+                        label: const Text('+ New Group', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ZipBizColors.primaryContainer)),
+                        onPressed: () => setDialogState(() => groupCtrl.clear()),
+                      ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 10),
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Service Name *', hintText: 'e.g. Fan Installation'),
+                  decoration: const InputDecoration(labelText: 'Service Name *', hintText: 'e.g. Balcony Window Cleaning'),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -991,27 +1002,32 @@ class _ZipBizAddEditListingScreenState
                 alignment: Alignment.center,
               ),
               onPressed: () {
-                final secTitle = useCustomCat ? customCatCtrl.text.trim() : selectedServiceCat;
+                final secTitle = groupCtrl.text.trim();
                 if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty || secTitle.isEmpty) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please enter Category, Service Name, and Price.'), backgroundColor: Colors.red),
+                    const SnackBar(content: Text('Please enter Service Group Category, Service Name, and Price.'), backgroundColor: Colors.red),
                   );
                   return;
                 }
+                final entryData = {
+                  'section_title': secTitle,
+                  'name': nameCtrl.text.trim(),
+                  'price': priceCtrl.text.trim(),
+                  'description': descCtrl.text.trim(),
+                  'image': uploadedImageUrl ?? '',
+                  'raw_image': uploadedRawPath ?? '',
+                  'bookable': bookable,
+                };
                 setState(() {
-                  _menuServices.add({
-                    'section_title': secTitle,
-                    'name': nameCtrl.text.trim(),
-                    'price': priceCtrl.text.trim(),
-                    'description': descCtrl.text.trim(),
-                    'image': uploadedImageUrl ?? '',
-                    'raw_image': uploadedRawPath ?? '',
-                    'bookable': bookable,
-                  });
+                  if (editIndex != null && editIndex >= 0 && editIndex < _menuServices.length) {
+                    _menuServices[editIndex] = entryData;
+                  } else {
+                    _menuServices.add(entryData);
+                  }
                 });
                 Navigator.pop(ctx);
               },
-              child: const Text('Add Service', textAlign: TextAlign.center),
+              child: Text(editingItem != null ? 'Save Changes' : 'Add Service', textAlign: TextAlign.center),
             ),
           ],
         ),
@@ -1652,10 +1668,17 @@ class _ZipBizAddEditListingScreenState
               icon: _isUploadingFeatured
                   ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Icon(Icons.cloud_upload_outlined, size: 16),
-              label: Text(_isUploadingFeatured ? 'Uploading...' : 'Upload'),
+              label: Text(
+                _isUploadingFeatured ? 'Uploading...' : 'Upload',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: ZipBizColors.primaryContainer,
                 foregroundColor: Colors.white,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: _isUploadingFeatured ? null : _pickAndUploadFeaturedImage,
             ),
@@ -2199,11 +2222,18 @@ class _ZipBizAddEditListingScreenState
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Service Packages (${_menuServices.length}) *', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16)),
-            TextButton.icon(
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add Service'),
-              onPressed: _addServiceDialog,
+            Text('Service Menu (${_menuServices.length}) *', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16)),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: ZipBizColors.primaryContainer,
+                foregroundColor: Colors.white,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('Add Category / Service', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              onPressed: () => _addServiceDialog(),
             ),
           ],
         ),
@@ -2218,73 +2248,127 @@ class _ZipBizAddEditListingScreenState
               border: Border.all(color: Colors.red.shade200),
             ),
             child: const Text(
-              'At least 1 service package is required. Tap "+ Add Service" above.',
+              'At least 1 service package is required. Group services by category (e.g. Doors & Windows, Split AC) and tap "+ Add Category / Service" above.',
               style: TextStyle(fontSize: 12.5, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
             ),
           ),
-        ..._menuServices.asMap().entries.map((entry) {
-          final idx = entry.key;
-          final s = entry.value;
-          final isBookable = s['bookable'] == true;
-          final svcImg = (s['image'] ?? '').toString().trim();
-          final svcSec = (s['section_title'] ?? '').toString().trim();
-
-          return ZipBizCard(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                if (svcImg.isNotEmpty) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.network(
-                      ZipBizApiService().resolveMediaUrl(svcImg),
-                      width: 52,
-                      height: 52,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const SizedBox(),
+        ...(() {
+          final Map<String, List<MapEntry<int, Map<String, dynamic>>>> grouped = {};
+          for (int i = 0; i < _menuServices.length; i++) {
+            final item = _menuServices[i];
+            final sec = (item['section_title'] ?? '').toString().trim();
+            final key = sec.isNotEmpty ? sec : 'Standard Services';
+            grouped.putIfAbsent(key, () => []).add(MapEntry(i, item));
+          }
+          return grouped.entries.map((groupEntry) {
+            final groupName = groupEntry.key;
+            final items = groupEntry.value;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.orange.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: ZipBizColors.primaryContainer.withOpacity(0.08),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '$groupName (${items.length})',
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: ZipBizColors.primaryContainer),
+                          ),
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: const Icon(Icons.add, size: 15, color: ZipBizColors.primaryContainer),
+                          label: const Text('Add to Group', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: ZipBizColors.primaryContainer)),
+                          onPressed: () => _addServiceDialog(prefilledGroup: groupName),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (svcSec.isNotEmpty)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 3),
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: ZipBizColors.primaryContainer.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
-                          child: Text(svcSec, style: const TextStyle(color: ZipBizColors.primaryContainer, fontSize: 10, fontWeight: FontWeight.w700)),
-                        ),
-                      Row(
+                  ...items.map((entry) {
+                    final idx = entry.key;
+                    final s = entry.value;
+                    final isBookable = s['bookable'] == true;
+                    final svcImg = (s['image'] ?? '').toString().trim();
+
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: Colors.grey.shade200)),
+                      ),
+                      child: Row(
                         children: [
-                          Expanded(child: Text(s['name'] ?? '', style: ZipBizTypography.labelLarge)),
-                          const SizedBox(width: 8),
-                          if (isBookable)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: ZipBizColors.statusOpen.withOpacity(0.15), borderRadius: BorderRadius.circular(4)),
-                              child: const Text('Bookable', style: TextStyle(color: ZipBizColors.statusOpen, fontSize: 10, fontWeight: FontWeight.bold)),
+                          if (svcImg.isNotEmpty) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.network(
+                                ZipBizApiService().resolveMediaUrl(svcImg),
+                                width: 48,
+                                height: 48,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const SizedBox(),
+                              ),
                             ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: Text(s['name'] ?? '', style: ZipBizTypography.labelLarge)),
+                                    const SizedBox(width: 6),
+                                    if (isBookable)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(color: ZipBizColors.statusOpen.withOpacity(0.15), borderRadius: BorderRadius.circular(4)),
+                                        child: const Text('Bookable', style: TextStyle(color: ZipBizColors.statusOpen, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      ),
+                                  ],
+                                ),
+                                if ((s['description'] ?? '').toString().isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(s['description'] ?? '', style: ZipBizTypography.bodySmall),
+                                ],
+                                const SizedBox(height: 4),
+                                Text('₹${s['price']}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 14, color: ZipBizColors.primary)),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 19, color: ZipBizColors.primaryContainer),
+                            onPressed: () => _addServiceDialog(editIndex: idx),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, size: 19, color: Colors.red),
+                            onPressed: () => setState(() => _menuServices.removeAt(idx)),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      if ((s['description'] ?? '').toString().isNotEmpty)
-                        Text(s['description'] ?? '', style: ZipBizTypography.bodySmall),
-                      const SizedBox(height: 4),
-                      Text('₹${s['price']}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15, color: ZipBizColors.primary)),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  onPressed: () => setState(() => _menuServices.removeAt(idx)),
-                ),
-              ],
-            ),
-          );
-        }),
+                    );
+                  }),
+                ],
+              ),
+            );
+          }).toList();
+        })(),
       ],
     );
   }

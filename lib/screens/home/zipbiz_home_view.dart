@@ -1,5 +1,6 @@
 import '../../core/state/zipbiz_cart_manager.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flux_ui/flux_ui.dart';
 import 'package:provider/provider.dart';
@@ -29,20 +30,10 @@ class ZipBizHomeView extends StatefulWidget {
 }
 
 class _ZipBizHomeViewState extends State<ZipBizHomeView> {
-  // Region Selection
-  String _selectedRegion = 'All Areas (Tricity)';
-  final List<String> _regions = const [
-    'All Areas (Tricity)',
-    'Mohali (SAS Nagar)',
-    'Chandigarh (All Sectors)',
-    'Panchkula',
-    'Zirakpur & VIP Road',
-    'Kharar & Sunny Enclave',
-    'New Chandigarh',
-    'Pinjore',
-    'Kalka',
-    'Dera Bassi',
-  ];
+  // Region Selection (Strictly from Admin /api/v1/locations)
+  String _selectedRegion = ZipBizLocationState.selectedLocation.value;
+  String? _selectedRegionSlug = ZipBizLocationState.selectedLocationSlug.value;
+  List<Map<String, dynamic>> _adminLocations = ZipBizLocationState.adminLocations.value;
 
   // Search
   final TextEditingController _searchController = TextEditingController();
@@ -64,16 +55,44 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   @override
   void initState() {
     super.initState();
+    ZipBizLocationState.selectedLocation.addListener(_onGlobalLocationChanged);
+    ZipBizLocationState.adminLocations.addListener(_onAdminLocationsChanged);
     _startBannerAutoPlay();
     _loadApiData();
   }
 
   @override
   void dispose() {
+    ZipBizLocationState.selectedLocation.removeListener(_onGlobalLocationChanged);
+    ZipBizLocationState.adminLocations.removeListener(_onAdminLocationsChanged);
     _bannerTimer?.cancel();
     _bannerController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onAdminLocationsChanged() {
+    if (!mounted) return;
+    setState(() {
+      _adminLocations = ZipBizLocationState.adminLocations.value;
+      _selectedRegion = ZipBizLocationState.selectedLocation.value;
+      _selectedRegionSlug = ZipBizLocationState.selectedLocationSlug.value;
+    });
+  }
+
+  void _onGlobalLocationChanged() {
+    if (!mounted) return;
+    final nextName = ZipBizLocationState.selectedLocation.value;
+    final nextSlug = ZipBizLocationState.selectedLocationSlug.value;
+    if (nextName != _selectedRegion || nextSlug != _selectedRegionSlug) {
+      setState(() {
+        _selectedRegion = nextName;
+        _selectedRegionSlug = nextSlug;
+        _isLoadingServices = true;
+        _isLoadingProviders = true;
+      });
+      _loadListingsForSelectedArea();
+    }
   }
 
   void _startBannerAutoPlay() {
@@ -90,15 +109,92 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
     });
   }
 
+  bool _matchesSelectedLocation(Product p) {
+    final targetName = _selectedRegion.trim().toLowerCase();
+    final targetSlug = (_selectedRegionSlug ?? '').trim().toLowerCase();
+    if (targetName.isEmpty || targetName == 'select area') return true;
+    for (final m in p.metaData) {
+      if (m['key'] == '_locations' && m['value'] != null) {
+        try {
+          final decoded = jsonDecode(m['value'].toString());
+          if (decoded is List && decoded.isNotEmpty) {
+            return decoded.any((loc) {
+              if (loc is! Map) return false;
+              final lName = (loc['name'] ?? '').toString().trim().toLowerCase();
+              final lSlug = (loc['slug'] ?? '').toString().trim().toLowerCase();
+              return (targetSlug.isNotEmpty && lSlug == targetSlug) || lName == targetName;
+            });
+          }
+        } catch (_) {}
+      }
+    }
+    final locStr = (p.location ?? '').toLowerCase();
+    return locStr.contains(targetName) || (targetSlug.isNotEmpty && locStr.contains(targetSlug));
+  }
+
+  Future<void> _loadListingsForSelectedArea() async {
+    final locSlug = ZipBizLocationState.selectedLocationSlug.value;
+    final locParam = (locSlug != null && locSlug.trim().isNotEmpty)
+        ? locSlug.trim()
+        : (ZipBizLocationState.selectedLocation.value != 'Select Area'
+            ? ZipBizLocationState.selectedLocation.value.trim()
+            : null);
+
+    try {
+      final rawServices = await ZipBizApiService().fetchListings(
+        perPage: 50,
+        location: locParam,
+      );
+      final filteredServices = rawServices.where(_matchesSelectedLocation).toList();
+      if (mounted) {
+        setState(() {
+          _popularServices = filteredServices;
+          _isLoadingServices = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingServices = false);
+      }
+    }
+
+    try {
+      var rawProviders = await ZipBizApiService().fetchListings(
+        perPage: 25,
+        location: locParam,
+        featured: true,
+      );
+      if (rawProviders.isEmpty && _popularServices.isNotEmpty) {
+        rawProviders = _popularServices.take(10).toList();
+      }
+      final filteredProviders = rawProviders.where(_matchesSelectedLocation).toList();
+      if (mounted) {
+        setState(() {
+          _popularProviders = filteredProviders;
+          _isLoadingProviders = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingProviders = false);
+      }
+    }
+  }
+
   Future<void> _loadApiData() async {
-    // 0. Fetch Website Categories & Admin Slides/Offers
+    // 0. Fetch Website Categories, Admin Service Areas & Slides/Offers
     try {
       final catsFuture = ZipBizApiService().fetchCategories();
       final homeCfgFuture = ZipBizApiService().getHomeConfig();
+      final locsFuture = ZipBizLocationState.loadAdminLocations(force: true);
       final fetchedCats = await catsFuture;
       final cfg = await homeCfgFuture;
+      await locsFuture;
       if (mounted) {
         setState(() {
+          _adminLocations = ZipBizLocationState.adminLocations.value;
+          _selectedRegion = ZipBizLocationState.selectedLocation.value;
+          _selectedRegionSlug = ZipBizLocationState.selectedLocationSlug.value;
           if (fetchedCats.isNotEmpty) {
             _liveCategories = fetchedCats
                 .where((c) => !['uncategorized', 'landing', 'suggestions', 'business'].contains((c.slug ?? '').toLowerCase()))
@@ -110,47 +206,8 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
       }
     } catch (_) {}
 
-    // 1. Fetch Popular Services
-    try {
-      var services = await ZipBizApiService().fetchListings(perPage: 50);
-      if (services.isEmpty) {
-        services = await Services().api.fetchProductsLayout(
-          config: {
-            'limit': 25,
-            'orderby': 'popularity',
-            'order': 'desc',
-          },
-        ) ?? [];
-      }
-      if (mounted) {
-        setState(() {
-          _popularServices = services ?? [];
-          _isLoadingServices = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingServices = false);
-      }
-    }
-
-    // 2. Fetch Popular Service Providers / Featured Listings
-    try {
-      final providers = await Services().api.fetchProductsByCategory(
-        page: 1,
-        featured: true,
-      );
-      if (mounted) {
-        setState(() {
-          _popularProviders = providers ?? [];
-          _isLoadingProviders = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingProviders = false);
-      }
-    }
+    // 1 & 2. Fetch Popular Services & Providers filtered strictly by selected Admin area
+    await _loadListingsForSelectedArea();
   }
 
   void _navigateToSearch({String? query, String? category}) {
@@ -668,6 +725,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
   }
 
   void _showRegionPicker() {
+    ZipBizLocationState.loadAdminLocations(force: true);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -712,30 +770,41 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                 ),
                 const Divider(height: 1),
                 Expanded(
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: _regions.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 52),
-                    itemBuilder: (context, idx) {
-                      final reg = _regions[idx];
-                      final isSelected = _selectedRegion == reg;
-                      return ListTile(
-                        leading: Icon(
-                          isSelected ? Icons.check_circle : Icons.location_on_outlined,
-                          color: isSelected ? const Color(0xFFFF6B00) : Colors.grey,
-                          size: 22,
-                        ),
-                        title: Text(
-                          reg,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                            color: isSelected ? const Color(0xFFFF6B00) : const Color(0xFF1B1C1C),
-                          ),
-                        ),
-                        onTap: () {
-                          setState(() => _selectedRegion = reg);
-                          Navigator.pop(context);
+                  child: ValueListenableBuilder<List<Map<String, dynamic>>>(
+                    valueListenable: ZipBizLocationState.adminLocations,
+                    builder: (context, locs, _) {
+                      if (locs.isEmpty) {
+                        return const Center(child: Text('No service areas available'));
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: locs.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1, indent: 52),
+                        itemBuilder: (context, idx) {
+                          final item = locs[idx];
+                          final reg = (item['name'] ?? '').toString().trim();
+                          final slug = (item['slug'] ?? '').toString().trim();
+                          final id = int.tryParse((item['id'] ?? '').toString());
+                          final isSelected = _selectedRegion.trim().toLowerCase() == reg.toLowerCase();
+                          return ListTile(
+                            leading: Icon(
+                              isSelected ? Icons.check_circle : Icons.location_on_outlined,
+                              color: isSelected ? const Color(0xFFFF6B00) : Colors.grey,
+                              size: 22,
+                            ),
+                            title: Text(
+                              reg,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                color: isSelected ? const Color(0xFFFF6B00) : const Color(0xFF1B1C1C),
+                              ),
+                            ),
+                            onTap: () {
+                              Navigator.pop(context);
+                              ZipBizLocationState.setLocation(reg, slug: slug, id: id);
+                            },
+                          );
                         },
                       );
                     },

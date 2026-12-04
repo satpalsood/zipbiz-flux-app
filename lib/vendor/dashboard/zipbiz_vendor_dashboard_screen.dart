@@ -1171,8 +1171,8 @@ class _ZipBizVendorDashboardScreenState
     } else if (rawServices != null && rawServices.toString().trim().isNotEmpty && rawServices.toString().trim().toLowerCase() != 'null') {
       services.add({'name': rawServices.toString().trim(), 'price': fallbackPrice});
     }
-    if (services.isEmpty && businessTitle.trim().isNotEmpty) {
-      services.add({'name': businessTitle.trim(), 'price': fallbackPrice});
+    if (services.isEmpty) {
+      services.add({'name': 'Service Package', 'price': fallbackPrice});
     }
     return services;
   }
@@ -1682,6 +1682,7 @@ class _ZipBizVendorDashboardScreenState
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.green,
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               alignment: Alignment.center,
             ),
@@ -1699,9 +1700,12 @@ class _ZipBizVendorDashboardScreenState
               Navigator.pop(ctx);
 
               final balanceDueVal = double.tryParse((job['balance_due'] ?? '0').toString()) ?? 0.0;
-              final isOnline = balanceDueVal <= 0 &&
-                  (job['is_paid'] == true ||
-                      (job['payment_status']?.toString().toLowerCase() == 'paid'));
+              final pm = (job['payment_method'] ?? '').toString().toLowerCase();
+              final isOnline = job['is_online_paid'] == true ||
+                  (balanceDueVal <= 0 &&
+                      (pm == 'razorpay' || pm == 'online') &&
+                      (job['is_paid'] == true ||
+                          (job['payment_status']?.toString().toLowerCase() == 'paid')));
               final priceToCollect = balanceDueVal > 0 ? balanceDueVal.toStringAsFixed(0) : (job['price'] ?? '0').toString();
 
               _showPaymentConfirmationDialog(
@@ -1712,7 +1716,7 @@ class _ZipBizVendorDashboardScreenState
                 otp: enteredOtp,
               );
             },
-            child: const Text('Verify & Complete', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text('Complete', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -1853,9 +1857,32 @@ class _ZipBizVendorDashboardScreenState
     final isWaiting = (status == 'waiting' || status == 'pending');
     final isFinalized = status == 'completed' || status == 'finished' || status == 'cancelled' || status == 'rejected' || status == 'expired';
     final isAccepted = !isWaiting && !isFinalized;
-    final isOnline = (job['payment_method']?.toString().toLowerCase() == 'razorpay' ||
-                      job['payment_method']?.toString().toLowerCase() == 'online' ||
-                      job['is_paid'] == true);
+    final pm = (job['payment_method'] ?? '').toString().toLowerCase();
+    final pMode = (job['payment_mode'] ?? '').toString().toLowerCase();
+    final pStatus = (job['payment_status'] ?? '').toString().toLowerCase();
+    final doorstepMethod = (job['doorstep_payment_method'] ?? '').toString().toLowerCase();
+    final advPaid = double.tryParse((job['advance_paid'] ?? '0').toString()) ?? 0.0;
+    final isOnlineOrder = job['is_online_paid'] == true ||
+        advPaid > 0 ||
+        (doorstepMethod.isEmpty &&
+            (pm == 'razorpay' || pm == 'online' || pMode == 'full_payment' || pMode == 'partial_payment'));
+    final String paymentMethodLabel = doorstepMethod == 'upi'
+        ? 'Doorstep UPI'
+        : (doorstepMethod == 'cash'
+            ? 'Cash on Service'
+            : (isOnlineOrder ? 'Pay Online' : 'Cash on Service'));
+    final String paymentStatusLabel = pStatus == 'refunded'
+        ? 'Refunded'
+        : (doorstepMethod == 'cash'
+            ? 'Paid in Cash'
+            : (doorstepMethod == 'upi'
+                ? 'Paid via UPI'
+                : (pStatus == 'paid'
+                    ? (isOnlineOrder ? 'Paid Online' : 'Paid in Cash')
+                    : (pStatus == 'partially_paid'
+                        ? 'Partial Paid (₹${advPaid.toStringAsFixed(0)})'
+                        : 'Collect from Customer (COD)'))));
+    final bool isPaymentSettled = pStatus == 'paid' || doorstepMethod.isNotEmpty || isOnlineOrder;
 
     final displayAddress = isAccepted
         ? custAddress.toString()
@@ -2008,13 +2035,15 @@ class _ZipBizVendorDashboardScreenState
                 _buildJobDetailRow(
                   Icons.payment,
                   'Payment Method',
-                  isOnline ? 'Pay Online' : 'Cash on Service',
+                  paymentMethodLabel,
                 ),
                 _buildJobDetailRow(
                   Icons.verified_outlined,
                   'Payment Status',
-                  isOnline ? 'Paid Online' : 'Collect from Customer (COD)',
-                  valueColor: isOnline ? Colors.green : Colors.orange,
+                  paymentStatusLabel,
+                  valueColor: pStatus == 'refunded'
+                      ? Colors.blue
+                      : (isPaymentSettled ? Colors.green : Colors.orange),
                   isBold: true,
                 ),
 
@@ -2761,7 +2790,7 @@ class _ZipBizVendorDashboardScreenState
                           children: [
                             Icon(Icons.edit, size: 16),
                             SizedBox(width: 6),
-                            Text('Edit Listing', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+                            Text('Edit', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ),

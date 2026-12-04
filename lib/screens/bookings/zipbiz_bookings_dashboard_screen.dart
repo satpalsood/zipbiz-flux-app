@@ -1061,11 +1061,17 @@ class _ZipBizBookingsDashboardScreenState
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep Booking')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: TextButton.styleFrom(alignment: Alignment.center),
+              child: const Text('Keep Booking', textAlign: TextAlign.center),
+            ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.red,
                 foregroundColor: Colors.white,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               ),
               onPressed: selectedReason == null
                   ? null
@@ -1095,7 +1101,13 @@ class _ZipBizBookingsDashboardScreenState
                         }
                       }
                     },
-              child: const Text('Confirm Cancellation', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Center(
+                child: Text(
+                  'Cancel Confirm',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
             ),
           ],
         ),

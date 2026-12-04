@@ -308,11 +308,17 @@ class _ZipBizOrdersScreenState extends State<ZipBizOrdersScreen> {
                                             style: OutlinedButton.styleFrom(
                                               minimumSize: Size.zero,
                                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                               alignment: Alignment.center,
                                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                             ),
-                                            child: const Text('Details', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, height: 1.0)),
+                                            child: const Center(
+                                              child: Text(
+                                                'Details',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, height: 1.1),
+                                              ),
+                                            ),
                                           ),
                                           const SizedBox(width: 8),
                                           Material(
@@ -322,12 +328,12 @@ class _ZipBizOrdersScreenState extends State<ZipBizOrdersScreen> {
                                               onTap: () => _downloadInvoice(o),
                                               borderRadius: BorderRadius.circular(8),
                                               child: const Padding(
-                                                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                                                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                                 child: Center(
                                                   child: Text(
                                                     'Invoice',
                                                     textAlign: TextAlign.center,
-                                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white, height: 1.0),
+                                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white, height: 1.1),
                                                   ),
                                                 ),
                                               ),

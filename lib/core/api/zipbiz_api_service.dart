@@ -1032,6 +1032,28 @@ class ZipBizApiService {
     }
   }
 
+  /// Vendor: Submit negative balance clearance (UPI/QR Done)
+  Future<Map<String, dynamic>> submitVendorWalletSettlement({
+    required User user,
+    String? referenceNumber,
+    String? notes,
+  }) async {
+    final url = Uri.parse('$_baseUrl/vendor/wallet/settle-balance');
+    final body = jsonEncode({
+      if (referenceNumber != null && referenceNumber.isNotEmpty) 'reference_number': referenceNumber,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+      'payment_method': 'upi_qr',
+    });
+    final response = await http.post(url, headers: _getHeaders(user), body: body);
+    final data = _safeJsonDecode(response);
+
+    if ((response.statusCode == 200 || response.statusCode == 201) && data['success'] == true) {
+      return Map<String, dynamic>.from(data);
+    } else {
+      throw Exception(data['message'] ?? 'Failed to submit balance clearance');
+    }
+  }
+
   /// Vendor: Reviews
   Future<List<dynamic>> getVendorReviews(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/reviews');

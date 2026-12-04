@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../common/constants.dart';
 import '../../common/tools.dart';
@@ -49,7 +50,7 @@ class _ZipBizVendorDashboardScreenState
 
   final List<String> _tabNames = [
     'Overview',
-    'Job Requests',
+    'Jobs',
     'Wallet',
     'Businesses',
     'Stats',
@@ -786,11 +787,11 @@ class _ZipBizVendorDashboardScreenState
 
         const SizedBox(height: 24),
 
-        // Recent Job Requests Preview
+        // Recent Jobs Preview
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Recent Customer Requests', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17)),
+            Text('Recent Jobs', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17)),
             TextButton(
               onPressed: () => setState(() => _activeTab = 1),
               child: const Text('View All'),
@@ -1031,9 +1032,9 @@ class _ZipBizVendorDashboardScreenState
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Customer Booking Requests', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
+                Text('Customer Jobs', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
                 const SizedBox(height: 2),
-                Text('Accept or reject service requests for your businesses', style: ZipBizTypography.bodySmall),
+                Text('Manage active, completed, and cancelled jobs for your businesses', style: ZipBizTypography.bodySmall),
               ],
             ),
             Container(
@@ -1144,6 +1145,43 @@ class _ZipBizVendorDashboardScreenState
     return '**** (Flat/House # hidden until accepted), $fullAddress';
   }
 
+  List<Map<String, dynamic>> _extractJobServices(dynamic job, String businessTitle, dynamic fallbackPrice) {
+    final rawServices = job['services'] ?? job['service_items'] ?? job['items'] ?? job['order_items'] ?? job['service'];
+    final List<Map<String, dynamic>> services = [];
+    if (rawServices is List) {
+      for (final s in rawServices) {
+        if (s is Map) {
+          final m = Map<String, dynamic>.from(s);
+          final nm = (m['name'] ?? m['title'] ?? m['service_name'] ?? '').toString().trim();
+          if (nm.isNotEmpty && nm.toLowerCase() != 'null') {
+            m['name'] = nm;
+            services.add(m);
+          }
+        } else if (s != null && s.toString().trim().isNotEmpty && s.toString().trim().toLowerCase() != 'null') {
+          services.add({'name': s.toString().trim(), 'price': null});
+        }
+      }
+    } else if (rawServices is Map) {
+      final m = Map<String, dynamic>.from(rawServices);
+      final nm = (m['name'] ?? m['title'] ?? m['service_name'] ?? '').toString().trim();
+      if (nm.isNotEmpty && nm.toLowerCase() != 'null') {
+        m['name'] = nm;
+        services.add(m);
+      }
+    } else if (rawServices != null && rawServices.toString().trim().isNotEmpty && rawServices.toString().trim().toLowerCase() != 'null') {
+      services.add({'name': rawServices.toString().trim(), 'price': fallbackPrice});
+    }
+    if (services.isEmpty && businessTitle.trim().isNotEmpty) {
+      services.add({'name': businessTitle.trim(), 'price': fallbackPrice});
+    }
+    return services;
+  }
+
+  String _formatCommissionPct(num rate) {
+    final d = rate.toDouble();
+    return d.truncateToDouble() == d ? d.toStringAsFixed(0) : d.toStringAsFixed(1);
+  }
+
   Widget _buildJobRequestCard(dynamic job) {
     final rawOrderId = job['order_id'] ?? job['orderId'];
     final rawBookingId = job['booking_id'] ?? job['id'];
@@ -1155,32 +1193,22 @@ class _ZipBizVendorDashboardScreenState
     final custName = job['customer_name'] ?? customer['name'] ?? 'Customer';
     final custPhone = job['customer_phone'] ?? customer['phone'] ?? '';
     final custAddress = job['customer_address'] ?? customer['address'] ?? job['address'] ?? '';
+    final friendlyAddr = (job['friendly_address'] ?? '').toString().trim();
     final date = job['date'] ?? job['date_start'] ?? '';
     final time = job['time_slot'] ?? job['slot'] ?? '';
     final status = (job['status'] ?? 'waiting').toString().toLowerCase();
     final price = job['price'] ?? '0';
-    final rawServices = job['services'] ?? job['items'] ?? job['order_items'] ?? job['service'];
-    final List<Map<String, dynamic>> services = [];
-    if (rawServices is List) {
-      for (final s in rawServices) {
-        if (s is Map) {
-          services.add(Map<String, dynamic>.from(s));
-        } else if (s != null && s.toString().isNotEmpty) {
-          services.add({'name': s.toString()});
-        }
-      }
-    } else if (rawServices is Map) {
-      services.add(Map<String, dynamic>.from(rawServices));
-    } else if (rawServices != null && rawServices.toString().isNotEmpty) {
-      services.add({'name': rawServices.toString()});
-    }
-    final businessTitle = job['listing_title'] ?? 'Service Business';
+    final businessTitle = (job['listing_title'] ?? 'Service Business').toString().replaceAll('&#8217;', "'");
+    final services = _extractJobServices(job, businessTitle, price);
     final instructions = job['special_instructions'] ?? job['customer_notes'] ?? job['notes'] ?? '';
 
     final isWaiting = (status == 'waiting' || status == 'pending');
-    final isAccepted = !isWaiting && status != 'cancelled' && status != 'rejected' && status != 'expired';
+    final isFinalized = status == 'completed' || status == 'finished' || status == 'cancelled' || status == 'rejected' || status == 'expired';
+    final isAccepted = !isWaiting && !isFinalized;
 
-    final displayAddress = _maskAddress(custAddress.toString(), isAccepted);
+    final displayAddress = isAccepted
+        ? custAddress.toString()
+        : (friendlyAddr.isNotEmpty ? friendlyAddr : _maskAddress(custAddress.toString(), false));
 
     return InkWell(
       onTap: () => _showJobDetailsDialog(job),
@@ -1223,7 +1251,7 @@ class _ZipBizVendorDashboardScreenState
                 ),
               ],
             ),
-            if (custAddress.toString().isNotEmpty) ...[
+            if (displayAddress.isNotEmpty) ...[
               const SizedBox(height: 4),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1247,7 +1275,7 @@ class _ZipBizVendorDashboardScreenState
               ),
             ],
             const SizedBox(height: 4),
-            // Customer phone hidden while waiting/pending
+            // Phone only visible for active accepted/in-progress jobs; hidden when waiting or completed/cancelled
             if (isWaiting)
               Row(
                 children: [
@@ -1256,7 +1284,7 @@ class _ZipBizVendorDashboardScreenState
                   Text('Phone unlocks upon acceptance', style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey.shade600)),
                 ],
               )
-            else if (custPhone.toString().isNotEmpty)
+            else if (isAccepted && custPhone.toString().trim().isNotEmpty)
               Row(
                 children: [
                   const Icon(Icons.phone, size: 14, color: ZipBizColors.primaryContainer),
@@ -1464,14 +1492,25 @@ class _ZipBizVendorDashboardScreenState
         title: const Text('Cancel Job Request?'),
         content: Text('Are you sure you want to cancel Job #$displayId? This action will notify the customer and mark the booking as cancelled.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Keep Job')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(alignment: Alignment.center),
+            child: const Text('Keep Job', textAlign: TextAlign.center),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            ),
             onPressed: () async {
               Navigator.pop(ctx);
               await _updateJobRequest(bookingId, 'cancel', orderId: orderId);
             },
-            child: const Text('Confirm Cancel', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Center(
+              child: Text('Cancel Confirm', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
           ),
         ],
       ),
@@ -1798,40 +1837,29 @@ class _ZipBizVendorDashboardScreenState
     final custName = job['customer_name'] ?? customer['name'] ?? 'Customer';
     final custPhone = job['customer_phone'] ?? customer['phone'] ?? '';
     final custAddress = job['customer_address'] ?? customer['address'] ?? job['address'] ?? '';
+    final friendlyAddr = (job['friendly_address'] ?? '').toString().trim();
     final date = job['date'] ?? job['date_start'] ?? '';
     final time = job['time_slot'] ?? job['slot'] ?? '';
     final status = (job['status'] ?? 'waiting').toString().toLowerCase();
     final rawPrice = double.tryParse((job['price'] ?? '0').toString()) ?? 0.0;
-    final dynamicCommRate = double.tryParse((job['commission_rate'] ?? _dashboardStats['commission_rate'] ?? 10.0).toString()) ?? 10.0;
+    final dynamicCommRate = double.tryParse((_walletData['effective_commission_rate'] ?? _walletData['commission_rate'] ?? _dashboardStats['commission_rate'] ?? job['commission_rate'] ?? 15.0).toString()) ?? 15.0;
     final commission = double.tryParse((job['commission_amount'] ?? job['commission'] ?? (rawPrice * (dynamicCommRate / 100.0))).toString()) ?? (rawPrice * (dynamicCommRate / 100.0));
     final netEarnings = double.tryParse((job['net_earnings'] ?? (rawPrice - commission)).toString()) ?? (rawPrice - commission);
 
-    final rawServices = job['services'] ?? job['items'] ?? job['order_items'] ?? job['service'];
-    final List<Map<String, dynamic>> services = [];
-    if (rawServices is List) {
-      for (final s in rawServices) {
-        if (s is Map) {
-          services.add(Map<String, dynamic>.from(s));
-        } else if (s != null && s.toString().isNotEmpty) {
-          services.add({'name': s.toString(), 'price': null});
-        }
-      }
-    } else if (rawServices is Map) {
-      services.add(Map<String, dynamic>.from(rawServices));
-    } else if (rawServices != null && rawServices.toString().isNotEmpty) {
-      services.add({'name': rawServices.toString(), 'price': rawPrice > 0 ? rawPrice : null});
-    }
-
     final businessTitle = (job['listing_title'] ?? 'Service Business').toString().replaceAll('&#8217;', "'");
+    final services = _extractJobServices(job, businessTitle, rawPrice);
     final instructions = job['special_instructions'] ?? job['customer_notes'] ?? job['notes'] ?? '';
 
     final isWaiting = (status == 'waiting' || status == 'pending');
-    final isAccepted = !isWaiting && status != 'cancelled' && status != 'rejected' && status != 'expired';
+    final isFinalized = status == 'completed' || status == 'finished' || status == 'cancelled' || status == 'rejected' || status == 'expired';
+    final isAccepted = !isWaiting && !isFinalized;
     final isOnline = (job['payment_method']?.toString().toLowerCase() == 'razorpay' ||
                       job['payment_method']?.toString().toLowerCase() == 'online' ||
                       job['is_paid'] == true);
 
-    final displayAddress = _maskAddress(custAddress.toString(), isAccepted);
+    final displayAddress = isAccepted
+        ? custAddress.toString()
+        : (friendlyAddr.isNotEmpty ? friendlyAddr : _maskAddress(custAddress.toString(), false));
 
     showDialog(
       context: context,
@@ -1876,7 +1904,7 @@ class _ZipBizVendorDashboardScreenState
                 _buildJobDetailRow(Icons.calendar_today, 'Date & Timing', '$date at $time'),
                 if (isWaiting)
                   _buildJobDetailRow(Icons.phone_locked, 'Phone', 'Hidden until accepted', isItalic: true)
-                else if (custPhone.toString().isNotEmpty)
+                else if (isAccepted && custPhone.toString().trim().isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Row(
@@ -1908,10 +1936,10 @@ class _ZipBizVendorDashboardScreenState
                       ],
                     ),
                   ),
-                if (custAddress.toString().isNotEmpty)
+                if (displayAddress.isNotEmpty)
                   _buildJobDetailRow(
                     Icons.location_on,
-                    'Service Address',
+                    isFinalized || isWaiting ? 'Service Area' : 'Service Address',
                     isWaiting ? '$displayAddress (Flat # hidden)' : displayAddress,
                   ),
                 if (instructions.toString().isNotEmpty)
@@ -2100,17 +2128,186 @@ class _ZipBizVendorDashboardScreenState
     );
   }
 
+  void _showClearBalanceDialog(double dueAmount) {
+    final upiId = (_walletData['settlement_upi_id'] ?? '').toString().trim();
+    final qrUrl = (_walletData['settlement_qr_url'] ?? '').toString().trim();
+    final refCtrl = TextEditingController();
+    bool isSubmitting = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Clear Negative Balance', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.red.shade200),
+                  ),
+                  child: Column(
+                    children: [
+                      const Text('Amount Payable to ZipBiz', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                      const SizedBox(height: 4),
+                      Text(
+                        '₹${dueAmount.toStringAsFixed(2)}',
+                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.red.shade800),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (qrUrl.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      ZipBizApiService().resolveMediaUrl(qrUrl),
+                      height: 170,
+                      width: 170,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.qr_code_2, size: 120, color: Colors.grey),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ] else ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.qr_code_2, size: 100, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.account_balance, size: 18, color: ZipBizColors.primaryContainer),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          upiId.isNotEmpty ? upiId : 'support@zipbiz.in (Contact Admin for UPI)',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      if (upiId.isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.copy, size: 18, color: ZipBizColors.primaryContainer),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: upiId));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('UPI ID copied!'), duration: Duration(seconds: 2)),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'UTR / Transaction ID (Optional)',
+                    hintText: 'Enter UPI Ref after paying',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'After paying, click Done below. Admin will verify and mark your balance settled so your business goes live again.',
+                  style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel', textAlign: TextAlign.center),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: ZipBizColors.statusOpen,
+                foregroundColor: Colors.white,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+              ),
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      final user = Provider.of<UserModel>(context, listen: false).user;
+                      if (user == null) return;
+                      setDState(() => isSubmitting = true);
+                      try {
+                        await ZipBizApiService().submitVendorWalletSettlement(
+                          user: user,
+                          referenceNumber: refCtrl.text.trim(),
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Submitted! Waiting for admin verification to unpause your business.'),
+                              backgroundColor: ZipBizColors.statusOpen,
+                            ),
+                          );
+                          _loadAllVendorData();
+                        }
+                      } catch (e) {
+                        setDState(() => isSubmitting = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('$e'), backgroundColor: Colors.red),
+                          );
+                        }
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Center(
+                      child: Text('Done — I Have Paid', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // -------------------------------------------------------------
   // TAB 4: WALLET & EARNINGS
   // -------------------------------------------------------------
   Widget _buildWalletTab() {
     final gross = _walletData['gross_earnings'] ?? 0;
-    final commissionRate = _walletData['effective_commission_rate'] ?? _walletData['commission_rate'] ?? _dashboardStats['commission_rate'] ?? 15;
+    final rawCommRate = _walletData['effective_commission_rate'] ?? _walletData['commission_rate'] ?? _dashboardStats['commission_rate'] ?? 15;
+    final commissionRate = _formatCommissionPct(double.tryParse('$rawCommRate') ?? 15.0);
     final commission = _walletData['platform_commission'] ?? _walletData['commission'] ?? 0;
     final net = _walletData['net_earnings'] ?? 0;
     final cashCollected = _walletData['cash_collected'] ?? 0;
     final onlineCollected = _walletData['online_collected'] ?? 0;
-    final available = _walletData['available_balance'] ?? _walletData['wallet_balance'] ?? net;
+    final availableRaw = double.tryParse('${_walletData['available_balance'] ?? _walletData['wallet_balance'] ?? net}') ?? 0.0;
+    final isNegativeBalance = _walletData['is_negative_balance'] == true || availableRaw < 0;
+    final dueAmount = isNegativeBalance ? availableRaw.abs() : 0.0;
+    final pendingSettlement = _walletData['pending_settlement'];
+    final available = availableRaw.toStringAsFixed(availableRaw.truncateToDouble() == availableRaw ? 0 : 2);
     final orders = (_walletData['orders'] as List?) ?? [];
     final payouts = (_walletData['withdrawals'] as List?) ?? [];
 
@@ -2119,53 +2316,109 @@ class _ZipBizVendorDashboardScreenState
       children: [
         Text('Vendor Wallet & Earnings', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 2),
-        Text('Real-time ledger of gross booking revenues and payout withdrawals', style: ZipBizTypography.bodySmall),
+        Text('Real-time ledger synced with platform & plan commission ($commissionRate%)', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
 
-        // Available Balance Card
+        // Available / Negative Balance Card
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [ZipBizColors.primaryContainer, Color(0xFF1E3A8A)],
+            gradient: LinearGradient(
+              colors: isNegativeBalance
+                  ? [const Color(0xFFB91C1C), const Color(0xFF7F1D1D)]
+                  : [ZipBizColors.primaryContainer, const Color(0xFF1E3A8A)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
-              BoxShadow(color: ZipBizColors.primaryContainer.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4)),
+              BoxShadow(
+                color: (isNegativeBalance ? Colors.red : ZipBizColors.primaryContainer).withOpacity(0.3),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
             ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Available Payout Balance', style: TextStyle(color: Colors.white70, fontSize: 13)),
+              Text(
+                isNegativeBalance ? 'Negative Wallet Balance Due' : 'Available Payout Balance',
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
               const SizedBox(height: 6),
               Text('₹$available', style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
+              if (isNegativeBalance) ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'Your business listings are automatically paused from accepting bookings until you clear this balance.',
+                  style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+              ],
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: ZipBizColors.primaryContainer,
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    alignment: Alignment.center,
+              if (isNegativeBalance) ...[
+                if (pendingSettlement != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white38),
+                    ),
+                    child: const Text(
+                      'Settlement Submitted — Pending Admin Approval',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                  )
+                else
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFFB91C1C),
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        alignment: Alignment.center,
+                      ),
+                      onPressed: () => _showClearBalanceDialog(dueAmount),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.qr_code_2, size: 18),
+                          SizedBox(width: 8),
+                          Text('Clear Balance', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                        ],
+                      ),
+                    ),
                   ),
-                  onPressed: _openWithdrawDialog,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.arrow_upward, size: 18),
-                      SizedBox(width: 8),
-                      Text('Request Payout', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                    ],
+              ] else
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: ZipBizColors.primaryContainer,
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      alignment: Alignment.center,
+                    ),
+                    onPressed: _openWithdrawDialog,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.arrow_upward, size: 18),
+                        SizedBox(width: 8),
+                        Text('Request Payout', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -2196,7 +2449,7 @@ class _ZipBizVendorDashboardScreenState
           ...orders.take(15).map((ord) {
             final ordTitle = (ord['listing_title'] ?? 'Service Order').toString();
             final ordRef = (ord['order_ref'] ?? '#${ord['id']}').toString();
-            final ordRate = ord['commission_rate'] ?? commissionRate;
+            final ordRate = commissionRate;
             final ordComm = ord['commission_amount'] ?? 0;
             final ordEarned = ord['vendor_earnings'] ?? 0;
             final ordCash = double.tryParse('${ord['cash_collected'] ?? 0}') ?? 0.0;
@@ -2497,7 +2750,7 @@ class _ZipBizVendorDashboardScreenState
                         style: ElevatedButton.styleFrom(
                           backgroundColor: ZipBizColors.primaryContainer,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           alignment: Alignment.center,
                         ),
@@ -2508,7 +2761,7 @@ class _ZipBizVendorDashboardScreenState
                           children: [
                             Icon(Icons.edit, size: 16),
                             SizedBox(width: 6),
-                            Text('Edit', style: TextStyle(fontWeight: FontWeight.bold)),
+                            Text('Edit Listing', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ),

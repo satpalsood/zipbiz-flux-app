@@ -30,38 +30,23 @@ class _ZipBizAddEditListingScreenState
 
   // Step 2: Basic Info
   final _titleController = TextEditingController();
-  String _selectedCategory = 'Electrician';
+  String? _selectedCategory;
   final _subCategoryController = TextEditingController();
   final _keywordsController = TextEditingController();
   final _logoUrlController = TextEditingController();
 
-  final List<String> _categories = [
-    'Electrician',
-    'Plumber',
-    'Cleaning',
-    'Maid Service',
-    'AC Repair',
-    'Carpentry',
-    'Painting',
-    'Pest Control',
-    'Appliance Repair',
-    'Other Services',
-  ];
+  List<Map<String, dynamic>> _adminCategories = [];
+  List<String> _categories = [];
+  bool _isLoadingFormFields = true;
 
   // Step 3: Location
   final _addressController = TextEditingController();
   final _friendlyAddressController = TextEditingController();
-  String _selectedRegion = 'Mohali';
+  final Set<String> _selectedRegions = {};
   final _serviceAreaController = TextEditingController();
 
-  final List<String> _regions = [
-    'Mohali',
-    'Chandigarh',
-    'Panchkula',
-    'Zirakpur',
-    'Kharar',
-    'New Chandigarh',
-  ];
+  List<Map<String, dynamic>> _adminRegions = [];
+  List<String> _regions = [];
 
   // Step 4: Gallery
   final List<String> _galleryImages = [];
@@ -157,6 +142,7 @@ class _ZipBizAddEditListingScreenState
   List<Map<String, dynamic>> _packages = [];
   List<Map<String, dynamic>> _userPackages = [];
   bool _canAddListing = true;
+  int _currentListingsCount = 0;
   bool _isLoadingPackages = false;
   int? _selectedPackageProductId;
   String? _selectedPackageName;
@@ -228,19 +214,21 @@ class _ZipBizAddEditListingScreenState
           _userPackages.insert(0, act);
         }
       }
+      _currentListingsCount = int.tryParse('${res['current_listings'] ?? 0}') ?? 0;
       _canAddListing = res['can_add_listing'] == true || res['has_active_package'] == true || _userPackages.isNotEmpty;
       if (_userPackages.isNotEmpty) {
         final active = _userPackages.firstWhere(
           (p) => p['is_active'] == true,
           orElse: () => _userPackages.first,
         );
-        _selectedPackageProductId = active['product_id'] ?? active['id'];
-        _selectedPackageName = active['name'];
-        _canAddListing = true;
+        _selectedPackageProductId = int.tryParse('${active['product_id'] ?? active['id']}');
+        _selectedPackageName = active['name']?.toString();
+        final maxLim = int.tryParse('${active['max_listings'] ?? active['listing_limit'] ?? 1}') ?? 1;
+        _canAddListing = maxLim == 0 || _currentListingsCount < maxLim;
       } else if (_packages.isNotEmpty) {
         final freePkg = _packages.firstWhere((p) => p['is_free'] == true, orElse: () => _packages.first);
-        _selectedPackageProductId = freePkg['id'];
-        _selectedPackageName = freePkg['name'];
+        _selectedPackageProductId = int.tryParse('${freePkg['id']}');
+        _selectedPackageName = freePkg['name']?.toString();
       }
     } catch (_) {}
     if (mounted) setState(() => _isLoadingPackages = false);
@@ -248,27 +236,58 @@ class _ZipBizAddEditListingScreenState
 
   Future<void> _loadDynamicFields() async {
     final user = Provider.of<UserModel>(context, listen: false).user;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) setState(() => _isLoadingFormFields = false);
+      return;
+    }
     try {
       final data = await ZipBizApiService().getListingFormFields(user, type: _listingType);
-      if (data['categories'] is List) {
-        for (var c in (data['categories'] as List)) {
-          final name = c['name']?.toString();
-          if (name != null && name.isNotEmpty && !_categories.contains(name)) {
-            _categories.add(name);
+      final catsRaw = (data['categories'] is List) ? data['categories'] as List : [];
+      final regsRaw = (data['regions'] is List)
+          ? data['regions'] as List
+          : ((data['service_areas'] is List) ? data['service_areas'] as List : []);
+
+      final parsedCats = <Map<String, dynamic>>[];
+      final parsedCatNames = <String>[];
+      for (final c in catsRaw) {
+        if (c is Map) {
+          final name = (c['name'] ?? '').toString().trim();
+          if (name.isNotEmpty && !parsedCatNames.contains(name)) {
+            parsedCats.add(Map<String, dynamic>.from(c));
+            parsedCatNames.add(name);
           }
         }
       }
-      if (data['regions'] is List) {
-        for (var r in (data['regions'] as List)) {
-          final name = r['name']?.toString();
-          if (name != null && name.isNotEmpty && !_regions.contains(name)) {
-            _regions.add(name);
+
+      final parsedRegs = <Map<String, dynamic>>[];
+      final parsedRegNames = <String>[];
+      for (final r in regsRaw) {
+        if (r is Map) {
+          final name = (r['name'] ?? '').toString().trim();
+          if (name.isNotEmpty && !parsedRegNames.contains(name)) {
+            parsedRegs.add(Map<String, dynamic>.from(r));
+            parsedRegNames.add(name);
           }
         }
       }
-      if (mounted) setState(() {});
-    } catch (_) {}
+
+      if (mounted) {
+        setState(() {
+          _adminCategories = parsedCats;
+          _categories = parsedCatNames;
+          if (_selectedCategory == null || !_categories.contains(_selectedCategory)) {
+            _selectedCategory = _categories.isNotEmpty ? _categories.first : null;
+          }
+          _adminRegions = parsedRegs;
+          _regions = parsedRegNames;
+          // Retain only valid admin regions when loaded
+          _selectedRegions.removeWhere((sel) => !_regions.contains(sel));
+          _isLoadingFormFields = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingFormFields = false);
+    }
   }
 
   Future<void> _loadVendorConfig() async {
@@ -289,12 +308,6 @@ class _ZipBizAddEditListingScreenState
 
   void _initDefaults() {
     _generateDefaultSlotsForAllDays();
-    _menuServices.add({
-      'name': 'Standard Inspection & Repair',
-      'price': '499',
-      'description': 'Full diagnostic and up to 1 hour standard service repair.',
-      'bookable': true,
-    });
     _faqs.add({
       'question': 'What is included in the visiting fee?',
       'answer': 'The visiting fee covers travel and the initial diagnostic assessment at your doorstep.',
@@ -309,7 +322,7 @@ class _ZipBizAddEditListingScreenState
     _titleController.text = (item['title'] ?? '').toString();
 
     // Safe category parsing (supports String, Map, or List)
-    String catName = 'Electrician';
+    String? catName;
     if (item['category'] is Map && item['category']['name'] != null) {
       catName = item['category']['name'].toString().trim();
     } else if (item['category'] != null && item['category'] is! Map && item['category'].toString().trim().isNotEmpty) {
@@ -317,45 +330,36 @@ class _ZipBizAddEditListingScreenState
     } else if (item['categories'] is List && (item['categories'] as List).isNotEmpty) {
       final first = (item['categories'] as List).first;
       if (first is Map) {
-        catName = (first['name'] ?? first['title'] ?? 'Electrician').toString();
+        catName = (first['name'] ?? first['title'] ?? '').toString().trim();
       } else if (first != null) {
-        catName = first.toString();
+        catName = first.toString().trim();
       }
     }
-    if (!_categories.contains(catName)) {
-      _categories.insert(0, catName);
+    if (catName != null && catName.isNotEmpty) {
+      _selectedCategory = catName;
     }
-    _selectedCategory = catName;
 
     _logoUrlController.text = (item['featured_image_url'] ?? item['featured_image'] ?? item['image'] ?? '').toString();
     _addressController.text = (item['address'] ?? '').toString();
     _friendlyAddressController.text = (item['friendly_address'] ?? '').toString();
 
-    // Safe region parsing (supports String, Map, or List)
-    String regName = 'Mohali';
-    if (item['location'] is Map && item['location']['name'] != null) {
-      regName = item['location']['name'].toString().trim();
-    } else if (item['region'] != null && item['region'] is! Map && item['region'].toString().trim().isNotEmpty) {
-      regName = item['region'].toString().trim();
-    } else if (item['locations'] is List && (item['locations'] as List).isNotEmpty) {
-      final first = (item['locations'] as List).first;
-      if (first is Map) {
-        regName = (first['name'] ?? first['title'] ?? 'Mohali').toString();
-      } else if (first != null) {
-        regName = first.toString();
-      }
-    } else if (item['regions'] is List && (item['regions'] as List).isNotEmpty) {
-      final first = (item['regions'] as List).first;
-      if (first is Map) {
-        regName = (first['name'] ?? first['title'] ?? 'Mohali').toString();
-      } else if (first != null) {
-        regName = first.toString();
+    // Safe multi-region parsing
+    _selectedRegions.clear();
+    for (final listKey in ['locations', 'regions']) {
+      if (item[listKey] is List) {
+        for (final entry in (item[listKey] as List)) {
+          final n = entry is Map ? (entry['name'] ?? entry['title'] ?? '').toString().trim() : (entry?.toString().trim() ?? '');
+          if (n.isNotEmpty) _selectedRegions.add(n);
+        }
       }
     }
-    if (!_regions.contains(regName)) {
-      _regions.insert(0, regName);
+    if (_selectedRegions.isEmpty) {
+      if (item['location'] is Map && item['location']['name'] != null) {
+        _selectedRegions.add(item['location']['name'].toString().trim());
+      } else if (item['region'] != null && item['region'] is! Map && item['region'].toString().trim().isNotEmpty) {
+        _selectedRegions.add(item['region'].toString().trim());
+      }
     }
-    _selectedRegion = regName;
 
     _serviceAreaController.text = item['service_area'] ?? '';
     _subCategoryController.text = item['sub_category'] ?? '';
@@ -430,9 +434,12 @@ class _ZipBizAddEditListingScreenState
       for (var elem in (item['service_items'] as List)) {
         if (elem is Map) {
           _menuServices.add({
+            'section_title': (elem['section_title'] ?? 'Standard Services').toString(),
             'name': elem['name'] ?? '',
             'price': '${elem['price'] ?? ''}',
             'description': elem['description'] ?? '',
+            'image': (elem['image_url'] ?? elem['image'] ?? '').toString(),
+            'raw_image': (elem['image'] ?? '').toString(),
             'bookable': true,
           });
         }
@@ -440,13 +447,17 @@ class _ZipBizAddEditListingScreenState
     } else if (item['menu'] is List) {
       _menuServices.clear();
       for (var group in (item['menu'] as List)) {
+        final secTitle = (group['menu_title'] ?? 'Standard Services').toString();
         final elements = group['menu_elements'] ?? group['menu'];
         if (elements is List) {
           for (var elem in elements) {
             _menuServices.add({
+              'section_title': secTitle,
               'name': elem['name'] ?? '',
               'price': '${elem['price'] ?? ''}',
               'description': elem['description'] ?? '',
+              'image': (elem['image_url'] ?? elem['image'] ?? '').toString(),
+              'raw_image': (elem['image'] ?? '').toString(),
               'bookable': elem['bookable'] == 'on' || elem['bookable'] == true || elem['bookable'] == '1',
             });
           }
@@ -575,32 +586,180 @@ class _ZipBizAddEditListingScreenState
     }
   }
 
+  List<int> _resolveSelectedRegionIds() {
+    final ids = <int>[];
+    for (final name in _selectedRegions) {
+      final match = _adminRegions.firstWhere(
+        (r) => (r['name'] ?? '').toString().trim().toLowerCase() == name.toLowerCase(),
+        orElse: () => <String, dynamic>{},
+      );
+      final id = int.tryParse('${match['id'] ?? ''}');
+      if (id != null && id > 0) ids.add(id);
+    }
+    return ids;
+  }
+
+  List<int> _resolveSelectedCategoryIds() {
+    final ids = <int>[];
+    if (_selectedCategory != null) {
+      final match = _adminCategories.firstWhere(
+        (c) => (c['name'] ?? '').toString().trim().toLowerCase() == _selectedCategory!.trim().toLowerCase(),
+        orElse: () => <String, dynamic>{},
+      );
+      final id = int.tryParse('${match['id'] ?? ''}');
+      if (id != null && id > 0) ids.add(id);
+    }
+    return ids;
+  }
+
+  bool _validateBeforeNextStep(int effectiveStep) {
+    final isNew = widget.initialListing == null;
+    if (isNew && effectiveStep == 0) {
+      if (_selectedPackageProductId == null && _packages.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select a subscription plan.'), backgroundColor: Colors.orange),
+        );
+        return false;
+      }
+      final selPkg = _packages.firstWhere(
+        (p) => int.tryParse('${p['id']}') == _selectedPackageProductId,
+        orElse: () => _userPackages.isNotEmpty ? _userPackages.first : <String, dynamic>{},
+      );
+      final isSelFree = selPkg['is_free'] == true || (num.tryParse('${selPkg['price'] ?? 0}') ?? 0) <= 0;
+      final hasUserAct = _userPackages.any((p) =>
+          (int.tryParse('${p['product_id'] ?? p['id']}') == _selectedPackageProductId) && p['is_active'] == true);
+      if (!isSelFree && !hasUserAct) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please activate or subscribe to the selected plan before continuing.'), backgroundColor: Colors.orange),
+        );
+        return false;
+      }
+      final maxLim = int.tryParse('${selPkg['max_listings'] ?? selPkg['listing_limit'] ?? 1}') ?? 1;
+      if (maxLim > 0 && _currentListingsCount >= maxLim) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Plan limit reached ($maxLim business allowed). Upgrade your plan to add more.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+    } else if (effectiveStep == 2) {
+      if (_titleController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter your business name.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+      if (_selectedCategory == null || _selectedCategory!.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select a business category.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+    } else if (effectiveStep == 3) {
+      if (_addressController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter your business physical address.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+      if (_friendlyAddressController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter Friendly Display Address (Sector/Phase/Area).'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+      if (_selectedRegions.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select at least 1 service area.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+    } else if (effectiveStep == 5) {
+      if (_phoneController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter a contact phone number.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+    } else if (effectiveStep == 7) {
+      if (_menuServices.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please add at least 1 service package.'), backgroundColor: Colors.red),
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _submitListing() async {
     final user = Provider.of<UserModel>(context, listen: false).user;
     if (user == null) return;
 
-    if (_titleController.text.trim().isEmpty) {
+    final isNew = widget.initialListing == null;
+    if (isNew && !_validateBeforeNextStep(0)) {
+      setState(() => _currentStep = 0);
+      return;
+    }
+    if (_titleController.text.trim().isEmpty || _selectedCategory == null || _selectedCategory!.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a listing title.')),
+        const SnackBar(content: Text('Please fill Business Name and Category.'), backgroundColor: Colors.red),
       );
-      setState(() => _currentStep = 1);
+      setState(() => _currentStep = isNew ? 2 : 1);
+      return;
+    }
+    if (_addressController.text.trim().isEmpty || _friendlyAddressController.text.trim().isEmpty || _selectedRegions.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please fill Physical Address, Friendly Display Address, and select at least 1 Service Area.'), backgroundColor: Colors.red),
+      );
+      setState(() => _currentStep = isNew ? 3 : 2);
+      return;
+    }
+    if (_phoneController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid contact phone number.'), backgroundColor: Colors.red),
+      );
+      setState(() => _currentStep = isNew ? 5 : 4);
+      return;
+    }
+    if (_menuServices.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please add at least 1 service package before submitting.'), backgroundColor: Colors.red),
+      );
+      setState(() => _currentStep = isNew ? 7 : 6);
       return;
     }
 
     setState(() => _isSubmitting = true);
 
+    final Map<String, List<Map<String, dynamic>>> groupedServices = {};
+    for (final s in _menuServices) {
+      final sec = (s['section_title'] ?? _selectedCategory ?? 'Standard Services').toString().trim();
+      final key = sec.isNotEmpty ? sec : 'Standard Services';
+      groupedServices.putIfAbsent(key, () => []).add({
+        'name': s['name'],
+        'price': s['price'],
+        'description': s['description'],
+        'image': (s['raw_image'] ?? s['image'] ?? '').toString(),
+        'bookable': s['bookable'] == true ? 'on' : 'off',
+      });
+    }
+
     final payload = {
+      'strict_app_form': true,
       'listing_type': _listingType,
       'title': _titleController.text.trim(),
       if (_selectedPackageProductId != null) 'package_id': _selectedPackageProductId,
-      'category': _selectedCategory,
+      'category': _selectedCategory ?? '',
+      if (_resolveSelectedCategoryIds().isNotEmpty) 'category_ids': _resolveSelectedCategoryIds(),
       'sub_category': _subCategoryController.text.trim(),
       'keywords': _keywordsController.text.trim(),
       'featured_image': _logoUrlController.text.trim(),
       'address': _addressController.text.trim(),
       'friendly_address': _friendlyAddressController.text.trim(),
-      'region': _selectedRegion,
-      'service_area': _serviceAreaController.text.trim(),
+      'region': _selectedRegions.join(', '),
+      'service_areas': _selectedRegions.toList(),
+      if (_resolveSelectedRegionIds().isNotEmpty) 'location_ids': _resolveSelectedRegionIds(),
+      'service_area': _selectedRegions.join(', '),
       'gallery': _galleryImages,
       'description': _descriptionController.text.trim(),
       'phone': _phoneController.text.trim(),
@@ -620,17 +779,10 @@ class _ZipBizAddEditListingScreenState
       'additional_fee_amount': _additionalFeeAmountController.text.trim(),
       if (_featuredImageId != null) 'image_id': _featuredImageId,
       if (_galleryImageIds.isNotEmpty) 'gallery_ids': _galleryImageIds,
-      'menu': [
-        {
-          'menu_title': 'Standard Services',
-          'menu_elements': _menuServices.map((s) => {
-            'name': s['name'],
-            'price': s['price'],
-            'description': s['description'],
-            'bookable': s['bookable'] == true ? 'on' : 'off',
-          }).toList(),
-        }
-      ],
+      'menu': groupedServices.entries.map((e) => {
+        'menu_title': e.key,
+        'menu_elements': e.value,
+      }).toList(),
       'faq': _faqEnabled ? _faqs : [],
       'show_coupons': _showCoupons ? 'on' : 'off',
     };
@@ -640,13 +792,16 @@ class _ZipBizAddEditListingScreenState
         final id = int.tryParse(widget.initialListing!['id']?.toString() ?? '0') ?? 0;
         await ZipBizApiService().updateVendorListing(user: user, id: id, data: payload);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Listing updated successfully!'), backgroundColor: ZipBizColors.statusOpen),
+          const SnackBar(
+            content: Text('Business updated & submitted for admin approval!'),
+            backgroundColor: ZipBizColors.statusOpen,
+          ),
         );
       } else {
         await ZipBizApiService().createVendorListing(user: user, data: payload);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Listing submitted for review! It will be live once approved by admin.'),
+            content: Text('Business submitted for admin approval! Once approved, it will go live in the app & website.'),
             backgroundColor: ZipBizColors.statusOpen,
             duration: Duration(seconds: 4),
           ),
@@ -655,7 +810,7 @@ class _ZipBizAddEditListingScreenState
       Navigator.pop(context, true);
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save listing: $e'), backgroundColor: Colors.red),
+        SnackBar(content: Text('Failed to save business: $e'), backgroundColor: Colors.red),
       );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -666,7 +821,18 @@ class _ZipBizAddEditListingScreenState
     final nameCtrl = TextEditingController();
     final priceCtrl = TextEditingController();
     final descCtrl = TextEditingController();
+    final catOptions = <String>[
+      ..._categories,
+      if (_selectedCategory != null && !_categories.contains(_selectedCategory)) _selectedCategory!,
+      'Standard Services',
+    ];
+    String selectedServiceCat = catOptions.first;
+    final customCatCtrl = TextEditingController();
+    bool useCustomCat = false;
     bool bookable = true;
+    String? uploadedImageUrl;
+    String? uploadedRawPath;
+    bool isUploadingSvcPhoto = false;
 
     showDialog(
       context: context,
@@ -677,7 +843,43 @@ class _ZipBizAddEditListingScreenState
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                DropdownButtonFormField<String>(
+                  value: useCustomCat ? '__custom__' : selectedServiceCat,
+                  decoration: const InputDecoration(
+                    labelText: 'Service Category *',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    ...catOptions.map((c) => DropdownMenuItem(value: c, child: Text(c))),
+                    const DropdownMenuItem(value: '__custom__', child: Text('+ Custom Category Name')),
+                  ],
+                  onChanged: (val) {
+                    setDialogState(() {
+                      if (val == '__custom__') {
+                        useCustomCat = true;
+                      } else if (val != null) {
+                        useCustomCat = false;
+                        selectedServiceCat = val;
+                      }
+                    });
+                  },
+                ),
+                if (useCustomCat) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: customCatCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom Service Category *',
+                      hintText: 'e.g. Deep Cleaning / Hair Spa',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'Service Name *', hintText: 'e.g. Fan Installation'),
@@ -694,7 +896,81 @@ class _ZipBizAddEditListingScreenState
                   maxLines: 2,
                   decoration: const InputDecoration(labelText: 'Description', hintText: 'What is included in this service'),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
+                const Text('Service Photo (Optional)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    if (uploadedImageUrl != null && uploadedImageUrl!.isNotEmpty) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.network(
+                          ZipBizApiService().resolveMediaUrl(uploadedImageUrl),
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.image, size: 32),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: isUploadingSvcPhoto
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.photo_camera_outlined, size: 16),
+                        label: Text(
+                          isUploadingSvcPhoto ? 'Uploading...' : (uploadedImageUrl != null ? 'Change Photo' : 'Browse & Upload Photo'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
+                        onPressed: isUploadingSvcPhoto
+                            ? null
+                            : () async {
+                                final user = Provider.of<UserModel>(context, listen: false).user;
+                                if (user == null) return;
+                                try {
+                                  final picker = ImagePicker();
+                                  final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+                                  if (picked == null) return;
+                                  setDialogState(() => isUploadingSvcPhoto = true);
+                                  final bytes = await picked.readAsBytes();
+                                  final res = await ZipBizApiService().uploadMedia(
+                                    user: user,
+                                    base64Data: base64Encode(bytes),
+                                    fileName: picked.name,
+                                  );
+                                  setDialogState(() {
+                                    uploadedImageUrl = (res['url'] ?? '').toString();
+                                    uploadedRawPath = (res['path'] ?? res['url'] ?? '').toString();
+                                    isUploadingSvcPhoto = false;
+                                  });
+                                } catch (e) {
+                                  setDialogState(() => isUploadingSvcPhoto = false);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Photo upload failed: $e'), backgroundColor: Colors.red),
+                                    );
+                                  }
+                                }
+                              },
+                      ),
+                    ),
+                    if (uploadedImageUrl != null)
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18, color: Colors.red),
+                        onPressed: () => setDialogState(() {
+                          uploadedImageUrl = null;
+                          uploadedRawPath = null;
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Bookable Online'),
@@ -709,21 +985,33 @@ class _ZipBizAddEditListingScreenState
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: ZipBizColors.primaryContainer, foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: ZipBizColors.primaryContainer,
+                foregroundColor: Colors.white,
+                alignment: Alignment.center,
+              ),
               onPressed: () {
-                if (nameCtrl.text.trim().isNotEmpty && priceCtrl.text.trim().isNotEmpty) {
-                  setState(() {
-                    _menuServices.add({
-                      'name': nameCtrl.text.trim(),
-                      'price': priceCtrl.text.trim(),
-                      'description': descCtrl.text.trim(),
-                      'bookable': bookable,
-                    });
-                  });
-                  Navigator.pop(ctx);
+                final secTitle = useCustomCat ? customCatCtrl.text.trim() : selectedServiceCat;
+                if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty || secTitle.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please enter Category, Service Name, and Price.'), backgroundColor: Colors.red),
+                  );
+                  return;
                 }
+                setState(() {
+                  _menuServices.add({
+                    'section_title': secTitle,
+                    'name': nameCtrl.text.trim(),
+                    'price': priceCtrl.text.trim(),
+                    'description': descCtrl.text.trim(),
+                    'image': uploadedImageUrl ?? '',
+                    'raw_image': uploadedRawPath ?? '',
+                    'bookable': bookable,
+                  });
+                });
+                Navigator.pop(ctx);
               },
-              child: const Text('Add'),
+              child: const Text('Add Service', textAlign: TextAlign.center),
             ),
           ],
         ),
@@ -866,7 +1154,7 @@ class _ZipBizAddEditListingScreenState
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          widget.initialListing != null ? 'Edit Listing' : 'Add New Listing',
+          widget.initialListing != null ? 'Edit Business' : 'Add Business',
           style: ZipBizTypography.headlineSmall.copyWith(fontSize: 18),
         ),
       ),
@@ -934,22 +1222,14 @@ class _ZipBizAddEditListingScreenState
                     flex: 2,
                     child: ZipBizButton(
                       text: _currentStep == steps.length - 1
-                          ? (widget.initialListing != null ? 'Update Listing' : 'Submit Listing')
+                          ? (widget.initialListing != null ? 'Update Business' : 'Submit Business')
                           : 'Next Step',
                       isLoading: _isSubmitting,
                       onPressed: () {
                         if (_currentStep < steps.length - 1) {
-                          if (isNew && _currentStep == 0) {
-                            // Check if package is active or selected
-                            if (!_canAddListing && (_userPackages.isEmpty || _userPackages.every((p) => p['is_active'] != true))) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Please activate the free Silver plan or choose a plan to proceed.'),
-                                  backgroundColor: Colors.orange,
-                                ),
-                              );
-                              return;
-                            }
+                          final eff = isNew ? _currentStep : _currentStep + 1;
+                          if (!_validateBeforeNextStep(eff)) {
+                            return;
                           }
                           setState(() => _currentStep++);
                         } else {
@@ -1000,44 +1280,14 @@ class _ZipBizAddEditListingScreenState
   // Step 0: Plan Selection
   Widget _buildStep0Plan() {
     final user = Provider.of<UserModel>(context, listen: false).user;
-    final defaultPackages = [
-      {
-        'id': 1001,
-        'name': 'Silver Plan',
-        'price': 0,
-        'price_html': 'Free',
-        'is_free': true,
-        'listing_limit': 1,
-        'description': 'Free starter plan. 1 active listing with basic visibility and direct bookings.',
-      },
-      {
-        'id': 1002,
-        'name': 'Gold Plan',
-        'price': 499,
-        'price_html': '₹499',
-        'is_free': false,
-        'listing_limit': 5,
-        'description': 'Up to 5 listings with priority placement in search results and full analytics.',
-      },
-      {
-        'id': 1003,
-        'name': 'Diamond Plan',
-        'price': 999,
-        'price_html': '₹999',
-        'is_free': false,
-        'listing_limit': 0,
-        'description': 'Unlimited listings, top banner placement, verified badge, and instant approval.',
-      },
-    ];
-
-    final displayPackages = _packages.isNotEmpty ? _packages : defaultPackages;
+    final displayPackages = _packages;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Choose Subscription Plan', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 6),
-        Text('Select the listing plan that suits your business. Silver plan is 100% free for your first listing!', style: ZipBizTypography.bodySmall),
+        Text('Plans & commission rates synced directly from ZipBiz Admin.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
 
         // Active Package Banner
@@ -1058,12 +1308,12 @@ class _ZipBizAddEditListingScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Active Plan: ${_userPackages.first['name'] ?? 'Silver Plan'}',
+                        'Active Plan: ${_userPackages.first['name'] ?? 'Starter Plan'}',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.green),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Remaining Listings: ${_userPackages.first['remaining'] ?? '1'}',
+                        'Businesses Used: $_currentListingsCount / ${_userPackages.first['max_listings'] == 0 ? 'Unlimited' : (_userPackages.first['max_listings'] ?? 1)} • Commission: ${_userPackages.first['commission_rate'] ?? 15}%',
                         style: TextStyle(fontSize: 12, color: Colors.green.shade800),
                       ),
                     ],
@@ -1082,12 +1332,31 @@ class _ZipBizAddEditListingScreenState
 
         if (_isLoadingPackages)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+        else if (displayPackages.isEmpty)
+          ZipBizCard(
+            child: Column(
+              children: [
+                const Icon(Icons.card_membership_outlined, size: 40, color: Colors.grey),
+                const SizedBox(height: 8),
+                const Text('Unable to load subscription plans from server.'),
+                const SizedBox(height: 10),
+                OutlinedButton(onPressed: _loadPackages, child: const Text('Retry')),
+              ],
+            ),
+          )
         else
           ...displayPackages.map((pkg) {
-            final id = pkg['id'] as int;
-            final isFree = pkg['is_free'] == true || (pkg['price'] is num && (pkg['price'] as num) <= 0);
+            final id = int.tryParse('${pkg['id']}') ?? 0;
+            final priceVal = num.tryParse('${pkg['price'] ?? 0}') ?? 0;
+            final isFree = pkg['is_free'] == true || pkg['billing_cycle'] == 'free' || priceVal <= 0;
             final isSelected = _selectedPackageProductId == id;
-            final hasActivePackage = _userPackages.any((p) => (p['product_id'] == id || p['id'] == id) && p['is_active'] == true);
+            final hasActivePackage = _userPackages.any((p) =>
+                (int.tryParse('${p['product_id'] ?? p['id']}') == id) && p['is_active'] == true);
+            final maxLim = int.tryParse('${pkg['max_listings'] ?? pkg['listing_limit'] ?? 1}') ?? 1;
+            final commRate = pkg['commission_rate'] ?? 15;
+            final pkgFeatures = (pkg['features'] is List)
+                ? (pkg['features'] as List).map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+                : <String>[];
 
             return ZipBizCard(
               margin: const EdgeInsets.only(bottom: 12),
@@ -1099,7 +1368,7 @@ class _ZipBizAddEditListingScreenState
               onTap: () {
                 setState(() {
                   _selectedPackageProductId = id;
-                  _selectedPackageName = pkg['name'];
+                  _selectedPackageName = pkg['name']?.toString();
                 });
               },
               child: Column(
@@ -1108,16 +1377,20 @@ class _ZipBizAddEditListingScreenState
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            isFree ? Icons.eco : (id == 1002 ? Icons.military_tech : Icons.diamond),
-                            color: isFree ? Colors.teal : (id == 1002 ? Colors.amber.shade700 : Colors.purple),
-                            size: 24,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(_cleanHtml(pkg['name'] ?? 'Plan'), style: ZipBizTypography.labelLarge.copyWith(fontSize: 16)),
-                        ],
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Icon(
+                              isFree ? Icons.eco : Icons.workspace_premium,
+                              color: isFree ? Colors.teal : ZipBizColors.primaryContainer,
+                              size: 24,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(_cleanHtml(pkg['name'] ?? 'Plan'), style: ZipBizTypography.labelLarge.copyWith(fontSize: 16)),
+                            ),
+                          ],
+                        ),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1136,18 +1409,33 @@ class _ZipBizAddEditListingScreenState
                       ),
                     ],
                   ),
+                  if ((pkg['description'] ?? '').toString().trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(_cleanHtml(pkg['description'] ?? ''), style: ZipBizTypography.bodySmall),
+                  ],
                   const SizedBox(height: 8),
-                  Text(_cleanHtml(pkg['description'] ?? ''), style: ZipBizTypography.bodySmall),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Text('• ${maxLim == 0 ? 'Unlimited' : maxLim} Business${maxLim == 1 ? '' : 'es'}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.black87)),
+                      Text('• $commRate% Commission', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.black87)),
+                      if (pkg['allow_inquiry_form'] == true)
+                        const Text('• Lead Inquiry Form', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.teal)),
+                      if (pkg['priority_support'] == true)
+                        const Text('• Priority Support', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.teal)),
+                      if (pkg['is_featured_eligible'] == true)
+                        const Text('• Featured Eligible', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.purple)),
+                    ],
+                  ),
+                  if (pkgFeatures.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    ...pkgFeatures.map((f) => Text('✓ $f', style: const TextStyle(fontSize: 11.5, color: Colors.black54))),
+                  ],
                   const SizedBox(height: 10),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Text(
-                        pkg['listing_limit'] == 0 || pkg['listing_limit'] == null
-                            ? '• Unlimited Listings'
-                            : '• ${pkg['listing_limit']} Listing${pkg['listing_limit'] > 1 ? "s" : ""} Allowed',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey),
-                      ),
                       if (hasActivePackage)
                         const Text('Currently Subscribed', style: TextStyle(color: Colors.green, fontSize: 12, fontWeight: FontWeight.bold))
                       else if (isFree)
@@ -1155,8 +1443,9 @@ class _ZipBizAddEditListingScreenState
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.teal,
                             foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            alignment: Alignment.center,
                           ),
                           onPressed: _isActivatingPackage
                               ? null
@@ -1167,7 +1456,7 @@ class _ZipBizAddEditListingScreenState
                                     await ZipBizApiService().selectFreeVendorPackage(user, id);
                                     await _loadPackages();
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Silver Free Plan activated! You can now add your listing.'), backgroundColor: Colors.green),
+                                      SnackBar(content: Text('${pkg['name']} activated! You can now add your business.'), backgroundColor: Colors.green),
                                     );
                                   } catch (e) {
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1179,21 +1468,22 @@ class _ZipBizAddEditListingScreenState
                                 },
                           child: _isActivatingPackage
                               ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Text('Activate Free', style: TextStyle(fontSize: 12)),
+                              : const Text('Activate Free', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
                         )
                       else
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            alignment: Alignment.center,
                           ),
                           onPressed: () {
                             setState(() {
                               _selectedPackageProductId = id;
-                              _selectedPackageName = pkg['name'];
+                              _selectedPackageName = pkg['name']?.toString();
                             });
                           },
-                          child: Text(isSelected ? 'Selected' : 'Select', style: const TextStyle(fontSize: 12)),
+                          child: Text(isSelected ? 'Selected' : 'Select', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
                         ),
                     ],
                   ),
@@ -1234,7 +1524,7 @@ class _ZipBizAddEditListingScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Choose Listing Type', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
+        Text('Choose Business Type', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 6),
         Text('Select the classification that best matches your business or offering.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
@@ -1283,26 +1573,49 @@ class _ZipBizAddEditListingScreenState
       children: [
         Text('Basic Information', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 6),
-        Text('Provide essential information about your business listing.', style: ZipBizTypography.bodySmall),
+        Text('Provide essential information about your business.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
         TextField(
           controller: _titleController,
           decoration: const InputDecoration(
-            labelText: 'Listing Title *',
+            labelText: 'Business Name *',
             hintText: 'e.g. ZipBiz Expert Plumber Services',
             border: OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 16),
-        DropdownButtonFormField<String>(
-          value: _selectedCategory,
-          decoration: const InputDecoration(
-            labelText: 'Category *',
-            border: OutlineInputBorder(),
+        if (_isLoadingFormFields)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: LinearProgressIndicator(color: ZipBizColors.primaryContainer),
+          )
+        else if (_categories.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.red.shade200),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text('No admin categories loaded. Please check your connection and retry.', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(onPressed: _loadDynamicFields, child: const Text('Retry')),
+              ],
+            ),
+          )
+        else
+          DropdownButtonFormField<String>(
+            value: _categories.contains(_selectedCategory) ? _selectedCategory : _categories.first,
+            decoration: const InputDecoration(
+              labelText: 'Category (Admin List) *',
+              border: OutlineInputBorder(),
+            ),
+            items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+            onChanged: (val) => setState(() => _selectedCategory = val),
           ),
-          items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-          onChanged: (val) => setState(() => _selectedCategory = val!),
-        ),
         const SizedBox(height: 16),
         TextField(
           controller: _subCategoryController,
@@ -1370,14 +1683,14 @@ class _ZipBizAddEditListingScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Location & Coverage', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
+        Text('Location & Service Areas', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 6),
-        Text('Specify where your service operates or your business is physically located.', style: ZipBizTypography.bodySmall),
+        Text('Specify your business address and select at least 1 service area from the admin list.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
         TextField(
           controller: _addressController,
           decoration: const InputDecoration(
-            labelText: 'Physical Address',
+            labelText: 'Physical Address *',
             hintText: 'e.g. SCO 42, Sector 34-C',
             border: OutlineInputBorder(),
           ),
@@ -1386,30 +1699,63 @@ class _ZipBizAddEditListingScreenState
         TextField(
           controller: _friendlyAddressController,
           decoration: const InputDecoration(
-            labelText: 'Friendly Display Address',
-            hintText: 'e.g. Sector 34, Chandigarh',
+            labelText: 'Friendly Display Address *',
+            hintText: 'Sector/Phase/Area',
             border: OutlineInputBorder(),
           ),
         ),
-        const SizedBox(height: 16),
-        DropdownButtonFormField<String>(
-          value: _selectedRegion,
-          decoration: const InputDecoration(
-            labelText: 'Region / City *',
-            border: OutlineInputBorder(),
-          ),
-          items: _regions.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
-          onChanged: (val) => setState(() => _selectedRegion = val!),
+        const SizedBox(height: 18),
+        Text('Service Areas (Select 1 or more) *', style: ZipBizTypography.labelLarge.copyWith(fontSize: 14)),
+        const SizedBox(height: 4),
+        Text(
+          'Selected: ${_selectedRegions.isEmpty ? "None" : _selectedRegions.join(", ")}',
+          style: TextStyle(fontSize: 12, color: _selectedRegions.isEmpty ? Colors.red : Colors.green.shade700, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _serviceAreaController,
-          decoration: const InputDecoration(
-            labelText: 'Service Area / Coverage',
-            hintText: 'e.g. All Tricity within 20 km radius',
-            border: OutlineInputBorder(),
+        const SizedBox(height: 10),
+        if (_isLoadingFormFields)
+          const LinearProgressIndicator(color: ZipBizColors.primaryContainer)
+        else if (_regions.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.shade50,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.orange.shade200),
+            ),
+            child: Row(
+              children: [
+                const Expanded(child: Text('No admin service areas loaded.', style: TextStyle(fontSize: 12))),
+                TextButton(onPressed: _loadDynamicFields, child: const Text('Retry')),
+              ],
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _regions.map((area) {
+              final isSel = _selectedRegions.contains(area);
+              return FilterChip(
+                label: Text(area),
+                selected: isSel,
+                selectedColor: ZipBizColors.primaryContainer,
+                checkmarkColor: Colors.white,
+                labelStyle: TextStyle(
+                  color: isSel ? Colors.white : ZipBizColors.onSurface,
+                  fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
+                ),
+                onSelected: (checked) {
+                  setState(() {
+                    if (checked) {
+                      _selectedRegions.add(area);
+                    } else {
+                      _selectedRegions.remove(area);
+                    }
+                  });
+                },
+              );
+            }).toList(),
           ),
-        ),
       ],
     );
   }
@@ -1423,17 +1769,26 @@ class _ZipBizAddEditListingScreenState
         const SizedBox(height: 6),
         Text('Showcase high-resolution photos of your work, equipment, and facility.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
-        Row(
-          children: [
-            ElevatedButton.icon(
-              icon: _isUploadingGallery
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.add_photo_alternate_outlined, size: 18),
-              label: Text(_isUploadingGallery ? 'Uploading Photo...' : 'Browse & Upload Photos'),
-              style: ElevatedButton.styleFrom(backgroundColor: ZipBizColors.primaryContainer, foregroundColor: Colors.white),
-              onPressed: _isUploadingGallery ? null : _pickAndUploadGalleryImage,
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            icon: _isUploadingGallery
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.add_photo_alternate_outlined, size: 18),
+            label: Text(
+              _isUploadingGallery ? 'Uploading Photo...' : 'Browse and Upload Photos',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
-          ],
+            style: ElevatedButton.styleFrom(
+              backgroundColor: ZipBizColors.primaryContainer,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              alignment: Alignment.center,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: _isUploadingGallery ? null : _pickAndUploadGalleryImage,
+          ),
         ),
         const SizedBox(height: 12),
         Row(
@@ -1550,7 +1905,7 @@ class _ZipBizAddEditListingScreenState
           controller: _phoneController,
           keyboardType: TextInputType.phone,
           decoration: const InputDecoration(
-            labelText: 'Direct Phone Number',
+            labelText: 'Direct Phone Number *',
             hintText: '+91 98765 43210',
             border: OutlineInputBorder(),
           ),
@@ -1844,7 +2199,7 @@ class _ZipBizAddEditListingScreenState
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Service Packages (${_menuServices.length})', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16)),
+            Text('Service Packages (${_menuServices.length}) *', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16)),
             TextButton.icon(
               icon: const Icon(Icons.add, size: 18),
               label: const Text('Add Service'),
@@ -1853,22 +2208,58 @@ class _ZipBizAddEditListingScreenState
           ],
         ),
         const SizedBox(height: 8),
+        if (_menuServices.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.red.shade200),
+            ),
+            child: const Text(
+              'At least 1 service package is required. Tap "+ Add Service" above.',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+            ),
+          ),
         ..._menuServices.asMap().entries.map((entry) {
           final idx = entry.key;
           final s = entry.value;
           final isBookable = s['bookable'] == true;
+          final svcImg = (s['image'] ?? '').toString().trim();
+          final svcSec = (s['section_title'] ?? '').toString().trim();
 
           return ZipBizCard(
             margin: const EdgeInsets.only(bottom: 8),
             child: Row(
               children: [
+                if (svcImg.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      ZipBizApiService().resolveMediaUrl(svcImg),
+                      width: 52,
+                      height: 52,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (svcSec.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 3),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(color: ZipBizColors.primaryContainer.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
+                          child: Text(svcSec, style: const TextStyle(color: ZipBizColors.primaryContainer, fontSize: 10, fontWeight: FontWeight.w700)),
+                        ),
                       Row(
                         children: [
-                          Text(s['name'] ?? '', style: ZipBizTypography.labelLarge),
+                          Expanded(child: Text(s['name'] ?? '', style: ZipBizTypography.labelLarge)),
                           const SizedBox(width: 8),
                           if (isBookable)
                             Container(
@@ -1879,7 +2270,8 @@ class _ZipBizAddEditListingScreenState
                         ],
                       ),
                       const SizedBox(height: 2),
-                      Text(s['description'] ?? '', style: ZipBizTypography.bodySmall),
+                      if ((s['description'] ?? '').toString().isNotEmpty)
+                        Text(s['description'] ?? '', style: ZipBizTypography.bodySmall),
                       const SizedBox(height: 4),
                       Text('₹${s['price']}', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15, color: ZipBizColors.primary)),
                     ],
@@ -2040,27 +2432,28 @@ class _ZipBizAddEditListingScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Review Listing Details', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
+        Text('Review Business Details', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 6),
-        Text('Please review your details before submitting to ZipBiz marketplace.', style: ZipBizTypography.bodySmall),
+        Text('After submission, your business goes to admin for approval. Once approved, it goes live in the app and website.', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
         ZipBizCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(_titleController.text.isNotEmpty ? _titleController.text : 'Untitled Listing',
+              Text(_titleController.text.isNotEmpty ? _titleController.text : 'Untitled Business',
                   style: ZipBizTypography.headlineSmall.copyWith(fontSize: 18)),
               const SizedBox(height: 6),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(color: ZipBizColors.primaryFixed, borderRadius: BorderRadius.circular(6)),
-                    child: Text(_selectedCategory, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                    child: Text(_selectedCategory ?? 'N/A', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
-                  const SizedBox(width: 8),
-                  Text(_selectedRegion, style: ZipBizTypography.bodySmall),
-                  const SizedBox(width: 8),
+                  Text(_selectedRegions.join(', '), style: ZipBizTypography.bodySmall),
                   Text('• ${_listingType == 'onsite' ? 'ON SITE BUSINESS' : 'DOORSTEP SERVICE'}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                 ],
               ),

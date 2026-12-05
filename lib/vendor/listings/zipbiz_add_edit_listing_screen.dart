@@ -926,18 +926,12 @@ class _ZipBizAddEditListingScreenState
                       const SizedBox(width: 8),
                     ],
                     Expanded(
-                      child: OutlinedButton.icon(
-                        icon: isUploadingSvcPhoto
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.photo_camera_outlined, size: 16),
-                        label: Text(
-                          isUploadingSvcPhoto ? 'Uploading...' : (uploadedImageUrl != null ? 'Change Photo' : 'Browse & Upload Photo'),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
+                      child: OutlinedButton(
                         style: OutlinedButton.styleFrom(
                           alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          minimumSize: const Size(0, 42),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         ),
                         onPressed: isUploadingSvcPhoto
                             ? null
@@ -969,6 +963,27 @@ class _ZipBizAddEditListingScreenState
                                   }
                                 }
                               },
+                        child: Center(
+                          widthFactor: 1,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              isUploadingSvcPhoto
+                                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                  : const Icon(Icons.photo_camera_outlined, size: 16),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  isUploadingSvcPhoto ? 'Uploading...' : (uploadedImageUrl != null ? 'Change Photo' : 'Browse & Upload Photo'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.0),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     if (uploadedImageUrl != null)
@@ -1000,6 +1015,10 @@ class _ZipBizAddEditListingScreenState
                 backgroundColor: ZipBizColors.primaryContainer,
                 foregroundColor: Colors.white,
                 alignment: Alignment.center,
+                minimumSize: const Size(0, 40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               onPressed: () {
                 final secTitle = groupCtrl.text.trim();
@@ -1027,7 +1046,14 @@ class _ZipBizAddEditListingScreenState
                 });
                 Navigator.pop(ctx);
               },
-              child: Text(editingItem != null ? 'Save Changes' : 'Add Service', textAlign: TextAlign.center),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  editingItem != null ? 'Save Changes' : 'Add Service',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.bold, height: 1.0),
+                ),
+              ),
             ),
           ],
         ),
@@ -1664,23 +1690,36 @@ class _ZipBizAddEditListingScreenState
               ),
             ),
             const SizedBox(width: 8),
-            ElevatedButton.icon(
-              icon: _isUploadingFeatured
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.cloud_upload_outlined, size: 16),
-              label: Text(
-                _isUploadingFeatured ? 'Uploading...' : 'Upload',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
+            ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: ZipBizColors.primaryContainer,
                 foregroundColor: Colors.white,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                minimumSize: const Size(0, 48),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: _isUploadingFeatured ? null : _pickAndUploadFeaturedImage,
+              child: Center(
+                widthFactor: 1,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _isUploadingFeatured
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.cloud_upload_outlined, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isUploadingFeatured ? 'Uploading...' : 'Upload',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.bold, height: 1.0),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -1794,23 +1833,35 @@ class _ZipBizAddEditListingScreenState
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
-          child: ElevatedButton.icon(
-            icon: _isUploadingGallery
-                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.add_photo_alternate_outlined, size: 18),
-            label: Text(
-              _isUploadingGallery ? 'Uploading Photo...' : 'Browse and Upload Photos',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+          child: ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: ZipBizColors.primaryContainer,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              minimumSize: const Size(0, 44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               alignment: Alignment.center,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             onPressed: _isUploadingGallery ? null : _pickAndUploadGalleryImage,
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _isUploadingGallery
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                  const SizedBox(width: 8),
+                  Text(
+                    _isUploadingGallery ? 'Uploading Photo...' : 'Browse and Upload Photos',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.bold, height: 1.0),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -2223,17 +2274,34 @@ class _ZipBizAddEditListingScreenState
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text('Service Menu (${_menuServices.length}) *', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 16)),
-            ElevatedButton.icon(
+            ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: ZipBizColors.primaryContainer,
                 foregroundColor: Colors.white,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                minimumSize: const Size(0, 40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('Add Category / Service', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
               onPressed: () => _addServiceDialog(),
+              child: const Center(
+                widthFactor: 1,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add, size: 16),
+                    SizedBox(width: 6),
+                    Text(
+                      'Add Category / Service',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, height: 1.0),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),

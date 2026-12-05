@@ -1,12 +1,13 @@
-name: Build Android APK
+name: Build Android Production APK & AAB
 
-# Manual trigger only (automatic builds disabled during web development)
 on:
+  push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build-apk:
-    name: Build Universal APK
+  build-android:
+    name: Build Release APK & App Bundle (AAB)
     runs-on: ubuntu-latest
 
     steps:
@@ -51,13 +52,28 @@ jobs:
       - name: Get Flutter Packages
         run: flutter pub get
 
+      - name: Generate App Icons & Native Splash
+        run: |
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create --path=configs/native_splash.yaml
+
       - name: Build Universal Release APK
         run: flutter build apk --release
+
+      - name: Build Play Store Release AAB
+        run: flutter build appbundle --release
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: zipbiz-release-apk
           path: build/app/outputs/flutter-apk/*.apk
+          retention-days: 30
+
+      - name: Upload Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: zipbiz-release-aab
+          path: build/app/outputs/bundle/release/*.aab
           retention-days: 30
 

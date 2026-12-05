@@ -177,6 +177,8 @@ class ZipBizApiService {
         {'key': '_coupons', 'value': jsonEncode(item['coupons'])},
       if (showFaq && item['faqs'] != null)
         {'key': '_faq', 'value': jsonEncode(item['faqs'])},
+      if (item['faqs'] != null)
+        {'key': 'show_faq', 'value': showFaq ? '1' : '0'},
       if (item['allow_inquiry_form'] != null)
         {'key': '_allow_inquiry_form', 'value': item['allow_inquiry_form'] == true ? '1' : '0'},
       if (item['services'] != null || item['service_items'] != null)

@@ -40,6 +40,14 @@ class _ZipBizProviderDetailScreenState
 
   late List<Map<String, dynamic>> _packages;
   final PageController _galleryController = PageController();
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _gallerySectionKey = GlobalKey();
+  final GlobalKey _overviewSectionKey = GlobalKey();
+  final GlobalKey _serviceAreaSectionKey = GlobalKey();
+  final GlobalKey _pricingSectionKey = GlobalKey();
+  final GlobalKey _faqsSectionKey = GlobalKey();
+  final GlobalKey _reviewsSectionKey = GlobalKey();
+  final GlobalKey _writeReviewSectionKey = GlobalKey();
   int _galleryPageIndex = 0;
   List<Map<String, dynamic>> _reviews = [];
   bool _isLoadingReviews = true;
@@ -51,8 +59,21 @@ class _ZipBizProviderDetailScreenState
   @override
   void dispose() {
     _galleryController.dispose();
+    _scrollController.dispose();
     _reviewCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollToSection(GlobalKey key) {
+    final ctx = key.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut,
+        alignment: 0.05,
+      );
+    }
   }
 
   @override
@@ -295,6 +316,85 @@ class _ZipBizProviderDetailScreenState
     return [];
   }
 
+  List<String> _getLocationChips() {
+    final out = <String>[];
+    final raw = _getMeta('_locations');
+    if (raw != null && raw.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final l in decoded) {
+            if (l is Map && (l['name'] ?? '').toString().trim().isNotEmpty) {
+              out.add(l['name'].toString().trim());
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (out.isEmpty) {
+      final fallback = (_getMeta('_friendly_address') ?? widget.product.location ?? '').trim();
+      if (fallback.isNotEmpty) {
+        out.addAll(fallback.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty));
+      }
+    }
+    return out;
+  }
+
+  void _openFullGalleryLightbox(List<String> gallery, int initialIndex) {
+    if (gallery.isEmpty) return;
+    int currentIdx = initialIndex.clamp(0, gallery.length - 1);
+    final lbController = PageController(initialPage: currentIdx);
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withOpacity(0.92),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLbState) => Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(
+            children: [
+              PageView.builder(
+                controller: lbController,
+                itemCount: gallery.length,
+                onPageChanged: (i) => setLbState(() => currentIdx = i),
+                itemBuilder: (_, idx) => InteractiveViewer(
+                  child: Center(
+                    child: Image.network(
+                      gallery[idx],
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, size: 64, color: Colors.white54),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 40,
+                left: 16,
+                right: 16,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(16)),
+                      child: Text(
+                        '${currentIdx + 1} / ${gallery.length}',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white, size: 28),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Map<String, String>> _getFaqs() {
     final faqs = <Map<String, String>>[];
     try {
@@ -492,6 +592,7 @@ class _ZipBizProviderDetailScreenState
       body: Stack(
         children: [
           SingleChildScrollView(
+            controller: _scrollController,
             padding: const EdgeInsets.only(bottom: 100),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -539,153 +640,220 @@ class _ZipBizProviderDetailScreenState
                       ],
                     ),
                   ),
-                // Hero Image & Gallery (Own Listing Photos Only)
-                Builder(
-                  builder: (context) {
-                    final gallery = <String>[
-                      if (_heroImage != null && _heroImage!.isNotEmpty) _heroImage!,
-                      ...p.images.where((u) => u.isNotEmpty && u != _heroImage && u != kDefaultImage),
-                    ];
-                    final todayHours = _getTodayHoursLabel();
-                    return Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Stack(
-                              children: [
-                                Container(
-                                  height: 220,
-                                  width: double.infinity,
-                                  color: ZipBizColors.surfaceContainer,
-                                  child: gallery.isEmpty
-                                      ? const Icon(Icons.home_repair_service, size: 60, color: Colors.grey)
-                                      : PageView.builder(
-                                          controller: _galleryController,
-                                          onPageChanged: (idx) => setState(() => _galleryPageIndex = idx),
-                                          itemCount: gallery.length,
-                                          itemBuilder: (_, gIdx) => Image.network(
-                                            gallery[gIdx],
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) => const Icon(Icons.home_repair_service, size: 60, color: Colors.grey),
+                // 1. Carousel Image Gallery (All business gallery photos)
+                Container(
+                  key: _gallerySectionKey,
+                  child: Builder(
+                    builder: (context) {
+                      final defaultImg = kProductCard.defaultImage;
+                      final gallery = <String>[];
+                      for (final u in p.images) {
+                        if (u.isNotEmpty && u != kDefaultImage && u != defaultImg && !gallery.contains(u)) {
+                          gallery.add(u);
+                        }
+                      }
+                      if (gallery.isEmpty && _heroImage != null && _heroImage!.isNotEmpty) {
+                        gallery.add(_heroImage!);
+                      }
+                      final todayHours = _getTodayHoursLabel();
+                      final safeIdx = gallery.isEmpty ? 0 : _galleryPageIndex.clamp(0, gallery.length - 1);
+                      return Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Stack(
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => _openFullGalleryLightbox(gallery, safeIdx),
+                                    child: Container(
+                                      height: 230,
+                                      width: double.infinity,
+                                      color: ZipBizColors.surfaceContainer,
+                                      child: gallery.isEmpty
+                                          ? const Icon(Icons.home_repair_service, size: 60, color: Colors.grey)
+                                          : PageView.builder(
+                                              controller: _galleryController,
+                                              onPageChanged: (idx) => setState(() => _galleryPageIndex = idx),
+                                              itemCount: gallery.length,
+                                              itemBuilder: (_, gIdx) => Image.network(
+                                                gallery[gIdx],
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => const Icon(Icons.home_repair_service, size: 60, color: Colors.grey),
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [Colors.transparent, Colors.black.withOpacity(0.5)],
                                           ),
                                         ),
-                                ),
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [Colors.transparent, Colors.black.withOpacity(0.5)],
+                                      ),
+                                    ),
+                                  ),
+                                  if (gallery.length > 1) ...[
+                                    Positioned(
+                                      left: 8,
+                                      top: 95,
+                                      child: InkWell(
+                                        onTap: () {
+                                          final prev = (safeIdx - 1 + gallery.length) % gallery.length;
+                                          _galleryController.animateToPage(prev, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), shape: BoxShape.circle),
+                                          child: const Icon(Icons.chevron_left, color: Colors.white, size: 22),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                                Positioned(
-                                  top: 12,
-                                  left: 12,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: ZipBizColors.statusOpen,
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.circle, size: 8, color: Colors.white),
-                                        const SizedBox(width: 5),
-                                        Text(todayHours, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (gallery.length > 1)
-                                  Positioned(
-                                    bottom: 12,
-                                    right: 12,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withOpacity(0.7),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: Text(
-                                        '${_galleryPageIndex + 1} / ${gallery.length}',
-                                        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w700),
+                                    Positioned(
+                                      right: 8,
+                                      top: 95,
+                                      child: InkWell(
+                                        onTap: () {
+                                          final next = (safeIdx + 1) % gallery.length;
+                                          _galleryController.animateToPage(next, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), shape: BoxShape.circle),
+                                          child: const Icon(Icons.chevron_right, color: Colors.white, size: 22),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                if (isVerified)
+                                  ],
                                   Positioned(
-                                    bottom: 12,
+                                    top: 12,
                                     left: 12,
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                       decoration: BoxDecoration(
-                                        color: Colors.white.withOpacity(0.92),
-                                        borderRadius: BorderRadius.circular(8),
+                                        color: ZipBizColors.statusOpen,
+                                        borderRadius: BorderRadius.circular(20),
                                       ),
-                                      child: const Row(
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.verified, size: 16, color: ZipBizColors.primaryContainer),
-                                          SizedBox(width: 5),
-                                          Text('Verified', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: ZipBizColors.onSurface)),
+                                          const Icon(Icons.circle, size: 8, color: Colors.white),
+                                          const SizedBox(width: 5),
+                                          Text(todayHours, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
                                         ],
                                       ),
                                     ),
                                   ),
-                              ],
+                                  if (gallery.length > 1)
+                                    Positioned(
+                                      bottom: 12,
+                                      right: 12,
+                                      child: InkWell(
+                                        onTap: () => _openFullGalleryLightbox(gallery, safeIdx),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.72),
+                                            borderRadius: BorderRadius.circular(14),
+                                          ),
+                                          child: Text(
+                                            '${safeIdx + 1} / ${gallery.length}',
+                                            style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (isVerified)
+                                    Positioned(
+                                      bottom: 12,
+                                      left: 12,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withOpacity(0.92),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: const Row(
+                                          children: [
+                                            Icon(Icons.verified, size: 16, color: ZipBizColors.primaryContainer),
+                                            SizedBox(width: 5),
+                                            Text('Verified', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: ZipBizColors.onSurface)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        if (gallery.length > 1)
-                          SizedBox(
-                            height: 54,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                              itemCount: gallery.length,
-                              separatorBuilder: (_, __) => const SizedBox(width: 8),
-                              itemBuilder: (_, idx) {
-                                final active = idx == _galleryPageIndex;
-                                return GestureDetector(
-                                  onTap: () {
-                                    _galleryController.animateToPage(
-                                      idx,
-                                      duration: const Duration(milliseconds: 250),
-                                      curve: Curves.easeInOut,
-                                    );
-                                  },
-                                  child: Container(
-                                    width: 56,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: active ? ZipBizColors.primaryContainer : Colors.transparent,
-                                        width: 2,
-                                      ),
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Image.network(
-                                        gallery[idx],
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported, size: 18, color: Colors.grey),
-                                      ),
-                                    ),
+                          if (gallery.length > 1) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: List.generate(
+                                gallery.length,
+                                (dotIdx) => AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                                  width: dotIdx == safeIdx ? 18 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: dotIdx == safeIdx ? ZipBizColors.primaryContainer : Colors.grey.shade400,
+                                    borderRadius: BorderRadius.circular(4),
                                   ),
-                                );
-                              },
+                                ),
+                              ),
                             ),
-                          ),
-                      ],
-                    );
-                  },
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              height: 54,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                                itemCount: gallery.length,
+                                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                itemBuilder: (_, idx) {
+                                  final active = idx == safeIdx;
+                                  return GestureDetector(
+                                    onTap: () {
+                                      _galleryController.animateToPage(
+                                        idx,
+                                        duration: const Duration(milliseconds: 250),
+                                        curve: Curves.easeInOut,
+                                      );
+                                    },
+                                    child: Container(
+                                      width: 56,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: active ? ZipBizColors.primaryContainer : Colors.transparent,
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Image.network(
+                                          gallery[idx],
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported, size: 18, color: Colors.grey),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
                 ),
 
                 // Provider Summary Card
@@ -806,111 +974,213 @@ class _ZipBizProviderDetailScreenState
                   ),
                 ),
 
-                // Service Packages Header
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                // Sticky-style Submenu Anchor Pills (Gallery, Overview, Service Area, Pricing & Services, FAQs, Reviews, Write a Review)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Service Packages', style: ZipBizTypography.headlineSmall),
-                      Text('Select to book', style: ZipBizTypography.labelMedium),
+                      for (final tab in [
+                        ('Gallery', _gallerySectionKey),
+                        ('Overview', _overviewSectionKey),
+                        ('Service Area', _serviceAreaSectionKey),
+                        ('Pricing & Services', _pricingSectionKey),
+                        ('FAQs', _faqsSectionKey),
+                        ('Reviews', _reviewsSectionKey),
+                        ('Write a Review', _writeReviewSectionKey),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: InkWell(
+                            onTap: () => _scrollToSection(tab.$2),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: ZipBizColors.primaryContainer.withOpacity(0.35)),
+                              ),
+                              child: Text(
+                                tab.$1,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: ZipBizColors.primaryContainer),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
 
-                // Packages List
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                // 2. Overview
+                Container(
+                  key: _overviewSectionKey,
                   child: Column(
-                    children: _packages.map((pkg) {
-                      final name = pkg['name'] as String;
-                      final price = pkg['price'] as double;
-                      final svcImg = (pkg['image'] ?? '').toString();
-                      final isSelected = _selectedPackageNames.contains(name);
-
-                      return ZipBizCard(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.18) : ZipBizColors.surfaceContainerLowest,
-                        border: Border.all(
-                          color: isSelected ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
-                          width: isSelected ? 1.5 : 1,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                        child: Text('Overview & About Us', style: ZipBizTypography.headlineSmall),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: ZipBizCard(
+                          child: Text(
+                            (p.description != null && p.description!.trim().isNotEmpty)
+                                ? p.description!.replaceAll(RegExp(r'<[^>]*>'), '').trim()
+                                : 'Verified professionals on ZipBiz providing trusted services in your area.',
+                            style: ZipBizTypography.bodyMedium,
+                          ),
                         ),
-                        onTap: () => _togglePackage(name, price),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(name, style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '₹${price.toStringAsFixed(0)}',
-                                    style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15.5, color: ZipBizColors.primary, fontWeight: FontWeight.w800),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(pkg['description'], maxLines: 2, overflow: TextOverflow.ellipsis, style: ZipBizTypography.bodySmall),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    width: 72,
-                                    height: 64,
-                                    color: ZipBizColors.surfaceContainer,
-                                    child: svcImg.isNotEmpty
-                                        ? Image.network(svcImg, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.cleaning_services, color: Colors.grey, size: 26))
-                                        : const Icon(Icons.cleaning_services, color: Colors.grey, size: 26),
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                InkWell(
-                                  onTap: () => _togglePackage(name, price),
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                                    decoration: BoxDecoration(
-                                      color: isSelected ? ZipBizColors.primaryContainer : Colors.white,
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: ZipBizColors.primaryContainer, width: 1.2),
-                                    ),
-                                    child: Text(
-                                      isSelected ? 'ADDED ✓' : 'ADD',
-                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isSelected ? Colors.white : ZipBizColors.primaryContainer),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
+                      ),
+                    ],
                   ),
                 ),
 
-                // About Description
-                if (p.description != null && p.description!.isNotEmpty) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: Text('About This Service', style: ZipBizTypography.headlineSmall),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: ZipBizCard(
-                      child: Text(
-                        p.description!.replaceAll(RegExp(r'<[^>]*>'), ''),
-                        style: ZipBizTypography.bodyMedium,
+                // 3. Service Area
+                Container(
+                  key: _serviceAreaSectionKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: Text('Service Area', style: ZipBizTypography.headlineSmall),
                       ),
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: ZipBizCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: _getLocationChips().isNotEmpty
+                                    ? _getLocationChips()
+                                        .map((area) => Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFFFF8F3),
+                                                borderRadius: BorderRadius.circular(18),
+                                                border: Border.all(color: ZipBizColors.primaryContainer.withOpacity(0.35)),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(Icons.location_on, size: 13, color: ZipBizColors.primaryContainer),
+                                                  const SizedBox(width: 4),
+                                                  Text(area, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: ZipBizColors.primary)),
+                                                ],
+                                              ),
+                                            ))
+                                        .toList()
+                                    : [
+                                        Text('All Tricity Service Areas', style: ZipBizTypography.bodySmall),
+                                      ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+
+                // 4. Pricing & Services
+                Container(
+                  key: _pricingSectionKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Pricing & Services', style: ZipBizTypography.headlineSmall),
+                            Text('Select to book', style: ZipBizTypography.labelMedium),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          children: _packages.map((pkg) {
+                            final name = pkg['name'] as String;
+                            final price = pkg['price'] as double;
+                            final svcImg = (pkg['image'] ?? '').toString().trim();
+                            final isSelected = _selectedPackageNames.contains(name);
+
+                            return ZipBizCard(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.18) : ZipBizColors.surfaceContainerLowest,
+                              border: Border.all(
+                                color: isSelected ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
+                                width: isSelected ? 1.5 : 1,
+                              ),
+                              onTap: () => _togglePackage(name, price),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  if (svcImg.isNotEmpty) ...[
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Container(
+                                        width: 68,
+                                        height: 68,
+                                        color: ZipBizColors.surfaceContainer,
+                                        child: Image.network(
+                                          svcImg,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                  ],
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(name, style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          '₹${price.toStringAsFixed(0)}',
+                                          style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15.5, color: ZipBizColors.primary, fontWeight: FontWeight.w800),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(pkg['description'], maxLines: 2, overflow: TextOverflow.ellipsis, style: ZipBizTypography.bodySmall),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  InkWell(
+                                    onTap: () => _togglePackage(name, price),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: isSelected ? ZipBizColors.primaryContainer : Colors.white,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: ZipBizColors.primaryContainer, width: 1.2),
+                                      ),
+                                      child: Text(
+                                        isSelected ? 'ADDED ✓' : 'ADD',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isSelected ? Colors.white : ZipBizColors.primaryContainer),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
 
                 // Mandatory Fees, Minimum Order & Opening Hours (Synced with Website)
                 Builder(
@@ -1202,50 +1472,59 @@ class _ZipBizProviderDetailScreenState
                   },
                 ),
 
-                // FAQs (Dynamic from API; hidden if empty)
-                Builder(
-                  builder: (context) {
-                    final faqs = _getFaqs();
-                    if (faqs.isEmpty) return const SizedBox.shrink();
-
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                          child: Text('Frequently Asked Questions', style: ZipBizTypography.headlineSmall),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Column(
-                            children: faqs.map((faq) {
-                              return ZipBizCard(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Q: ${faq['question']}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'A: ${faq['answer']}',
-                                      style: const TextStyle(fontSize: 12, color: Colors.grey),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }).toList(),
+                // 5. FAQs (Synced from database via API)
+                Container(
+                  key: _faqsSectionKey,
+                  child: Builder(
+                    builder: (context) {
+                      final faqs = _getFaqs();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                            child: Text('Frequently Asked Questions', style: ZipBizTypography.headlineSmall),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: faqs.isEmpty
+                                ? ZipBizCard(
+                                    child: Text(
+                                      'No FAQs added yet by this business.',
+                                      style: ZipBizTypography.bodySmall,
+                                    ),
+                                  )
+                                : Column(
+                                    children: faqs.map((faq) {
+                                      return ZipBizCard(
+                                        margin: const EdgeInsets.only(bottom: 8),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Q: ${faq['question']}',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'A: ${faq['answer']}',
+                                              style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
 
-                // Verified Customer Reviews & Write Review (Verified Buyers Only)
-                Padding(
+                // 6. Verified Customer Reviews & 7. Write a Review
+                Container(
+                  key: _reviewsSectionKey,
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1348,87 +1627,96 @@ class _ZipBizProviderDetailScreenState
                             ),
                           );
                         }),
-                      if (_isVerifiedBuyer) ...[
-                        const SizedBox(height: 10),
-                        ZipBizCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Leave a Rating & Review', style: ZipBizTypography.labelLarge.copyWith(fontSize: 14)),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: List.generate(5, (idx) {
-                                  final starVal = idx + 1;
-                                  return IconButton(
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    icon: Icon(
-                                      starVal <= _reviewRating ? Icons.star : Icons.star_border,
-                                      color: const Color(0xFFF59E0B),
-                                      size: 28,
+                      Container(
+                        key: _writeReviewSectionKey,
+                        child: _isVerifiedBuyer ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 10),
+                            ZipBizCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Leave a Rating & Review', style: ZipBizTypography.labelLarge.copyWith(fontSize: 14)),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: List.generate(5, (idx) {
+                                      final starVal = idx + 1;
+                                      return IconButton(
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        icon: Icon(
+                                          starVal <= _reviewRating ? Icons.star : Icons.star_border,
+                                          color: const Color(0xFFF59E0B),
+                                          size: 28,
+                                        ),
+                                        onPressed: () => setState(() => _reviewRating = starVal),
+                                      );
+                                    }),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _reviewCtrl,
+                                    minLines: 2,
+                                    maxLines: 4,
+                                    decoration: InputDecoration(
+                                      hintText: 'Share your experience with this service...',
+                                      filled: true,
+                                      fillColor: const Color(0xFFF9FAFB),
+                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                     ),
-                                    onPressed: () => setState(() => _reviewRating = starVal),
-                                  );
-                                }),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ZipBizButton(
+                                    text: 'Submit Review',
+                                    isLoading: _isSubmittingReview,
+                                    width: double.infinity,
+                                    height: 42,
+                                    onPressed: _submitReview,
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: _reviewCtrl,
-                                minLines: 2,
-                                maxLines: 4,
-                                decoration: InputDecoration(
-                                  hintText: 'Share your experience with this service...',
-                                  filled: true,
-                                  fillColor: const Color(0xFFF9FAFB),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                ),
+                            ),
+                          ],
+                        ) : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 10),
+                            ZipBizCard(
+                              color: const Color(0xFFFFF8F2),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: ZipBizColors.primaryContainer.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(Icons.verified_user_outlined, size: 20, color: ZipBizColors.primaryContainer),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Buy a service first to leave a review',
+                                          style: ZipBizTypography.labelLarge.copyWith(fontSize: 13.5),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Only verified buyers can leave a review.',
+                                          style: ZipBizTypography.bodySmall.copyWith(color: Colors.grey.shade700),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 10),
-                              ZipBizButton(
-                                text: 'Submit Review',
-                                isLoading: _isSubmittingReview,
-                                width: double.infinity,
-                                height: 42,
-                                onPressed: _submitReview,
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      ] else ...[
-                        const SizedBox(height: 10),
-                        ZipBizCard(
-                          color: const Color(0xFFFFF8F2),
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: ZipBizColors.primaryContainer.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(Icons.verified_user_outlined, size: 20, color: ZipBizColors.primaryContainer),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Buy a service first to leave a review',
-                                      style: ZipBizTypography.labelLarge.copyWith(fontSize: 13.5),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Only verified buyers can leave a review.',
-                                      style: ZipBizTypography.bodySmall.copyWith(color: Colors.grey.shade700),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                      ),
                     ],
                   ),
                 ),

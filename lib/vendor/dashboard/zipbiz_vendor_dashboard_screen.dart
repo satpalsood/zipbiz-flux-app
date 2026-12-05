@@ -294,8 +294,8 @@ class _ZipBizVendorDashboardScreenState
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Listing'),
-        content: const Text('Are you sure you want to remove this listing?'),
+        title: const Text('Delete Business'),
+        content: const Text('Are you sure you want to remove this business?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(
@@ -311,7 +311,7 @@ class _ZipBizVendorDashboardScreenState
       try {
         await ZipBizApiService().deleteVendorListing(user: user, id: id);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Listing moved to trash.'), backgroundColor: Colors.orange),
+          const SnackBar(content: Text('Business moved to trash.'), backgroundColor: Colors.orange),
         );
         _loadAllVendorData();
       } catch (e) {
@@ -1465,14 +1465,21 @@ class _ZipBizVendorDashboardScreenState
                     alignment: Alignment.center,
                   ),
                   onPressed: () => _handleCompleteService(job),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.done_all, size: 18),
-                      SizedBox(width: 8),
-                      Text('Complete Service (Enter OTP)', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ],
+                  child: const Center(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(Icons.done_all, size: 18),
+                        SizedBox(width: 8),
+                        Text(
+                          'Complete Service (Enter OTP)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontWeight: FontWeight.bold, height: 1.0),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2645,7 +2652,7 @@ class _ZipBizVendorDashboardScreenState
         else
           ..._vendorListings.map((item) {
             final id = int.tryParse((item['id'] ?? '0').toString()) ?? 0;
-            final title = (item['title'] ?? 'Listing').toString();
+            final title = (item['title'] ?? 'Business').toString();
             final status = (item['status'] ?? 'active').toString().toLowerCase();
             final isActiveStatus = status == 'active' || status == 'publish';
             final views = item['views'] ?? item['impressions_count'] ?? 0;
@@ -2779,19 +2786,29 @@ class _ZipBizVendorDashboardScreenState
                         style: ElevatedButton.styleFrom(
                           backgroundColor: ZipBizColors.primaryContainer,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          minimumSize: const Size(76, 38),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           alignment: Alignment.center,
                         ),
                         onPressed: () => _openEditListing(Map<String, dynamic>.from(item)),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.edit, size: 16),
-                            SizedBox(width: 6),
-                            Text('Edit', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
-                          ],
+                        child: const Center(
+                          widthFactor: 1,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Icon(Icons.edit, size: 15),
+                              SizedBox(width: 6),
+                              Text(
+                                'Edit',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontWeight: FontWeight.bold, height: 1.0),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -3013,7 +3030,7 @@ class _ZipBizVendorDashboardScreenState
         Text('Businesses Breakdown', style: ZipBizTypography.headlineSmall.copyWith(fontSize: 17)),
         const SizedBox(height: 8),
         ..._vendorListings.map((item) {
-          final title = item['title'] ?? 'Listing';
+          final title = item['title'] ?? 'Business';
           final views = item['views'] ?? 0;
 
           return ZipBizCard(
@@ -3041,9 +3058,9 @@ class _ZipBizVendorDashboardScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Listing Bookmarks', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
+        Text('Business Bookmarks', style: ZipBizTypography.headlineMedium.copyWith(fontSize: 20)),
         const SizedBox(height: 2),
-        Text('Number of times customers saved your listings to their favorites', style: ZipBizTypography.bodySmall),
+        Text('Number of times customers saved your businesses to their favorites', style: ZipBizTypography.bodySmall),
         const SizedBox(height: 16),
 
         Container(
@@ -3084,7 +3101,7 @@ class _ZipBizVendorDashboardScreenState
           )
         else
           ...items.map((b) {
-            final title = b['title'] ?? 'Listing';
+            final title = b['title'] ?? 'Business';
             final count = b['count'] ?? 0;
 
             return ZipBizCard(

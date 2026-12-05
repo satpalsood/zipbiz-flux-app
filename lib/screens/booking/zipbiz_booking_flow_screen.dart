@@ -681,7 +681,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                 Navigator.pop(ctx);
                 Navigator.pop(context);
               },
-              child: const Text('Back to Listing', style: TextStyle(color: ZipBizColors.secondary)),
+              child: const Text('Back to Business', style: TextStyle(color: ZipBizColors.secondary)),
             ),
           ],
         ),

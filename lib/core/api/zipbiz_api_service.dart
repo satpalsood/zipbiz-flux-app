@@ -52,7 +52,8 @@ class ZipBizApiService {
     final desc = (item['description'] ?? item['tagline'] ?? '').toString();
 
     final img = resolveMediaUrl(item['featured_image_url'] ?? item['featured_image']);
-    final logoUrl = resolveMediaUrl(item['logo_url'] ?? item['logo'] ?? img);
+    final rawLogo = resolveMediaUrl(item['logo_url'] ?? item['logo']);
+    final logoUrl = (rawLogo.isNotEmpty && rawLogo != img) ? rawLogo : '';
 
     final gallery = <String>[];
     final rawGallery = item['gallery_urls'] ?? item['gallery'];
@@ -765,10 +766,10 @@ class ZipBizApiService {
   Future<Map<String, dynamic>> getVendorDashboard(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/dashboard');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
-      return data['data'] ?? {};
+      return Map<String, dynamic>.from(data['data'] ?? {});
     } else {
       throw Exception(data['message'] ?? 'Failed to load vendor dashboard');
     }
@@ -783,7 +784,7 @@ class ZipBizApiService {
   }) async {
     final url = Uri.parse('$_baseUrl/vendor/bookings?status=$status&page=$page&per_page=$perPage');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       final raw = data['data'];
@@ -915,7 +916,7 @@ class ZipBizApiService {
   }) async {
     final url = Uri.parse('$_baseUrl/customer/bookings?status=$status');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       return (data['data'] as List?) ?? [];
@@ -1036,7 +1037,7 @@ class ZipBizApiService {
   Future<Map<String, dynamic>> getVendorWallet(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/wallet');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       return (data['data'] as Map<String, dynamic>?) ?? {};
@@ -1094,7 +1095,7 @@ class ZipBizApiService {
   Future<List<dynamic>> getVendorReviews(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/reviews');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       return (data['data'] as List?) ?? [];
@@ -1107,7 +1108,7 @@ class ZipBizApiService {
   Future<Map<String, dynamic>> getVendorBookmarks(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/bookmarks');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       return (data['data'] as Map<String, dynamic>?) ?? {};
@@ -1120,7 +1121,7 @@ class ZipBizApiService {
   Future<List<dynamic>> getVendorCoupons(User user) async {
     final url = Uri.parse('$_baseUrl/vendor/coupons');
     final response = await http.get(url, headers: _getHeaders(user));
-    final data = jsonDecode(response.body);
+    final data = _safeJsonDecode(response);
 
     if (response.statusCode == 200 && data['success'] == true) {
       return (data['data'] as List?) ?? [];

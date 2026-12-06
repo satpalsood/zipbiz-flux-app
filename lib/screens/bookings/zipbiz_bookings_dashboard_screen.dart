@@ -32,6 +32,8 @@ class _ZipBizBookingsDashboardScreenState
     extends State<ZipBizBookingsDashboardScreen> {
   String _activeTab = 'upcoming'; // 'upcoming', 'completed', 'cancelled'
   bool _isLoading = false;
+  bool _hasLoadedOnce = false;
+  String? _loadError;
   List<ListingBooking> _allBookings = [];
   final RefreshController _refreshController = RefreshController();
   String? _lastUserId;
@@ -39,15 +41,24 @@ class _ZipBizBookingsDashboardScreenState
   @override
   void initState() {
     super.initState();
-    ZipBizBookingsDashboardScreen.refreshNotifier.addListener(_loadBookings);
+    ZipBizBookingsDashboardScreen.refreshNotifier.addListener(_handleRefreshSignal);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadBookings();
+      if (mounted) {
+        final user = Provider.of<UserModel>(context, listen: false).user;
+        _lastUserId = user?.id;
+        _loadBookings();
+      }
     });
+  }
+
+  void _handleRefreshSignal() {
+    if (!mounted) return;
+    _loadBookings();
   }
 
   @override
   void dispose() {
-    ZipBizBookingsDashboardScreen.refreshNotifier.removeListener(_loadBookings);
+    ZipBizBookingsDashboardScreen.refreshNotifier.removeListener(_handleRefreshSignal);
     _refreshController.dispose();
     super.dispose();
   }
@@ -56,9 +67,11 @@ class _ZipBizBookingsDashboardScreenState
   void didChangeDependencies() {
     super.didChangeDependencies();
     final user = Provider.of<UserModel>(context).user;
-    if (user != null && (user.id != _lastUserId || (_allBookings.isEmpty && !_isLoading))) {
+    if (user != null && user.id != _lastUserId) {
       _lastUserId = user.id;
-      _loadBookings();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadBookings();
+      });
     }
   }
 
@@ -72,9 +85,23 @@ class _ZipBizBookingsDashboardScreenState
 
   Future<void> _loadBookings() async {
     final user = Provider.of<UserModel>(context, listen: false).user;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _hasLoadedOnce = true;
+          _loadError = null;
+        });
+      }
+      return;
+    }
 
-    setState(() => _isLoading = true);
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     try {
       final list2Raw = await ZipBizApiService().getCustomerBookings(user: user, status: 'all');
       final parsed = <ListingBooking>[];
@@ -88,12 +115,18 @@ class _ZipBizBookingsDashboardScreenState
         setState(() {
           _allBookings = parsed;
           _isLoading = false;
+          _hasLoadedOnce = true;
+          _loadError = null;
         });
         _refreshController.refreshCompleted();
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _isLoading = false;
+          _hasLoadedOnce = true;
+          _loadError = e.toString().replaceFirst('Exception: ', '');
+        });
         _refreshController.refreshFailed();
       }
     }
@@ -146,19 +179,12 @@ class _ZipBizBookingsDashboardScreenState
   @override
   Widget build(BuildContext context) {
     final user = Provider.of<UserModel>(context).user;
-
-    if (user != null && _allBookings.isEmpty && !_isLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _allBookings.isEmpty && !_isLoading) {
-          _loadBookings();
-        }
-      });
-    }
+    final canPop = Navigator.of(context).canPop();
 
     if (user == null) {
       return Scaffold(
         backgroundColor: ZipBizColors.surface,
-        appBar: const ZipBizTopHeader(showBackButton: true),
+        appBar: ZipBizTopHeader(showBackButton: canPop),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -190,7 +216,7 @@ class _ZipBizBookingsDashboardScreenState
 
     return Scaffold(
       backgroundColor: ZipBizColors.surface,
-      appBar: const ZipBizTopHeader(showBackButton: true),
+      appBar: ZipBizTopHeader(showBackButton: canPop),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -238,15 +264,17 @@ class _ZipBizBookingsDashboardScreenState
             child: SmartRefresher(
               controller: _refreshController,
               onRefresh: _loadBookings,
-              child: _isLoading
+              child: (_isLoading && !_hasLoadedOnce)
                   ? const Center(child: CircularProgressIndicator(color: ZipBizColors.primaryContainer))
-                  : (bookings.isEmpty)
-                      ? _buildEmptyState()
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          itemCount: bookings.length,
-                          itemBuilder: (context, idx) => _buildBookingCard(bookings[idx]),
-                        ),
+                  : (_loadError != null && _allBookings.isEmpty)
+                      ? _buildErrorState()
+                      : (bookings.isEmpty)
+                          ? _buildEmptyState()
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                              itemCount: bookings.length,
+                              itemBuilder: (context, idx) => _buildBookingCard(bookings[idx]),
+                            ),
             ),
           ),
         ],
@@ -1109,6 +1137,30 @@ class _ZipBizBookingsDashboardScreenState
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 52, color: Colors.orange.shade600),
+            const SizedBox(height: 14),
+            Text('Could Not Load Bookings', style: ZipBizTypography.headlineSmall),
+            const SizedBox(height: 8),
+            Text(
+              _loadError ?? 'Please check your connection or sign in again.',
+              textAlign: TextAlign.center,
+              style: ZipBizTypography.bodySmall.copyWith(color: Colors.grey.shade700),
+            ),
+            const SizedBox(height: 20),
+            ZipBizButton(text: 'Retry', onPressed: _loadBookings),
           ],
         ),
       ),

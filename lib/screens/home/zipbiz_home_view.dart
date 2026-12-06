@@ -1430,6 +1430,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                     String rating;
                     String price;
                     String avatar;
+                    bool hasLogo = false;
 
                     if (hasLive) {
                       liveProvider = _popularProviders[index];
@@ -1438,11 +1439,12 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                       price = (double.tryParse(liveProvider.price ?? '0') ?? 0) > 0
                           ? 'Starts ₹${liveProvider.price}'
                           : 'View Pricing';
-                      avatar = (liveProvider.vendorAdminImageFeature?.isNotEmpty ?? false)
-                          ? liveProvider.vendorAdminImageFeature!
-                          : ((liveProvider.imageFeature?.isNotEmpty ?? false)
-                              ? liveProvider.imageFeature!
-                              : (liveProvider.images.isNotEmpty ? liveProvider.images.first : ''));
+                      final feat = (liveProvider.imageFeature?.isNotEmpty ?? false)
+                          ? liveProvider.imageFeature!
+                          : (liveProvider.images.isNotEmpty ? liveProvider.images.first : '');
+                      final logoOnly = (liveProvider.vendorAdminImageFeature ?? '').trim();
+                      hasLogo = logoOnly.isNotEmpty && logoOnly != feat;
+                      avatar = hasLogo ? logoOnly : feat;
                     } else {
                       name = 'Professional Partner';
                       rating = '4.9 (100+ reviews)';
@@ -1488,23 +1490,36 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                   width: 44,
                                   height: 44,
                                   decoration: BoxDecoration(
+                                    color: Colors.white,
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(color: const Color(0xFF2E7D32), width: 1.5),
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(8.5),
                                     child: avatar.isNotEmpty
-                                        ? FluxImage(
-                                            imageUrl: avatar,
-                                            fit: BoxFit.cover,
-                                            errorWidget: Container(
-                                              color: Colors.grey.shade100,
-                                              child: const Icon(Icons.person, color: Colors.grey, size: 22),
-                                            ),
-                                          )
+                                        ? (hasLogo
+                                            ? Padding(
+                                                padding: const EdgeInsets.all(4),
+                                                child: FluxImage(
+                                                  imageUrl: avatar,
+                                                  fit: BoxFit.contain,
+                                                  errorWidget: Container(
+                                                    color: Colors.grey.shade100,
+                                                    child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
+                                                  ),
+                                                ),
+                                              )
+                                            : FluxImage(
+                                                imageUrl: avatar,
+                                                fit: BoxFit.cover,
+                                                errorWidget: Container(
+                                                  color: Colors.grey.shade100,
+                                                  child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
+                                                ),
+                                              ))
                                         : Container(
                                             color: Colors.grey.shade100,
-                                            child: const Icon(Icons.person, color: Colors.grey, size: 22),
+                                            child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
                                           ),
                                   ),
                                 ),

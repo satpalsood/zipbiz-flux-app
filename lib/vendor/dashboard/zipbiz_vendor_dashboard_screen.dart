@@ -32,6 +32,8 @@ class _ZipBizVendorDashboardScreenState
   int _jobSubTab = 0; // 0: Pending, 1: Accepted, 2: Completed, 3: Cancelled // 0: Overview, 1: Job Requests, 2: Wallet, 3: Listings, 4: Stats, 5: Coupons, 6: Reviews
   bool _isLoading = true;
   bool _isOnline = true;
+  String? _loadError;
+  String? _lastUserId;
 
   // Live Timer for In-Progress Services
   final Map<int, DateTime> _serviceStartTimes = {};
@@ -86,19 +88,50 @@ class _ZipBizVendorDashboardScreenState
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final user = Provider.of<UserModel>(context).user;
+    if (user != null && user.id != _lastUserId) {
+      _lastUserId = user.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadAllVendorData();
+      });
+    }
+  }
+
   Future<void> _loadAllVendorData() async {
     final user = Provider.of<UserModel>(context, listen: false).user;
     if (user == null) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadError = 'Please sign in to view your partner dashboard.';
+        });
+      }
       return;
     }
 
-    setState(() => _isLoading = true);
+    _lastUserId = user.id;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
 
+    final errors = <String>[];
     try {
-      final statsFuture = ZipBizApiService().getVendorDashboard(user).catchError((_) => <String, dynamic>{});
-      final bookingsFuture = ZipBizApiService().getVendorBookings(user: user, page: 1, perPage: 30).catchError((_) => <String, dynamic>{'items': []});
-      final myListingsFuture = ZipBizApiService().getVendorListings(user: user).catchError((_) => <dynamic>[]);
+      final statsFuture = ZipBizApiService().getVendorDashboard(user).catchError((e) {
+        errors.add(e.toString());
+        return <String, dynamic>{};
+      });
+      final bookingsFuture = ZipBizApiService().getVendorBookings(user: user, page: 1, perPage: 50).catchError((e) {
+        errors.add(e.toString());
+        return <String, dynamic>{'items': []};
+      });
+      final myListingsFuture = ZipBizApiService().getVendorListings(user: user).catchError((e) {
+        errors.add(e.toString());
+        return <dynamic>[];
+      });
       final custBookingsFuture = ZipBizApiService().getCustomerBookings(user: user).catchError((_) => <dynamic>[]);
       final walletFuture = ZipBizApiService().getVendorWallet(user).catchError((_) => <String, dynamic>{});
       final reviewsFuture = ZipBizApiService().getVendorReviews(user).catchError((_) => <dynamic>[]);
@@ -138,11 +171,19 @@ class _ZipBizVendorDashboardScreenState
             _isOnline = _dashboardStats['is_accepting_orders'] == true;
             ZipBizBookingAvailability.isAcceptingNotifier.value = _isOnline;
           }
+          if (errors.isNotEmpty && _vendorListings.isEmpty && _jobRequests.isEmpty && _dashboardStats.isEmpty) {
+            _loadError = errors.first.replaceFirst('Exception: ', '');
+          }
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _loadError = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -645,10 +686,28 @@ class _ZipBizVendorDashboardScreenState
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator(color: ZipBizColors.primaryContainer))
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: _buildCurrentTab(),
-                    ),
+                  : (_loadError != null && _vendorListings.isEmpty && _jobRequests.isEmpty && _dashboardStats.isEmpty)
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.error_outline, size: 48, color: Colors.orange.shade700),
+                                const SizedBox(height: 12),
+                                Text('Could Not Load Partner Data', style: ZipBizTypography.headlineSmall),
+                                const SizedBox(height: 6),
+                                Text(_loadError!, textAlign: TextAlign.center, style: ZipBizTypography.bodySmall),
+                                const SizedBox(height: 16),
+                                ZipBizButton(text: 'Retry', onPressed: _loadAllVendorData),
+                              ],
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: _buildCurrentTab(),
+                        ),
             ),
           ],
         ),

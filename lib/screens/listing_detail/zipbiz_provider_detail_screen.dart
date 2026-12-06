@@ -252,23 +252,84 @@ class _ZipBizProviderDetailScreenState
     return out;
   }
 
+  String _format24hTo12h(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return '';
+    final m = RegExp(r'^(\d{1,2}):(\d{2})(?::\d{2})?$').firstMatch(s);
+    if (m != null) {
+      final h = int.tryParse(m.group(1) ?? '') ?? 0;
+      final min = m.group(2) ?? '00';
+      final ampm = h >= 12 ? 'PM' : 'AM';
+      var h12 = h % 12;
+      if (h12 == 0) h12 = 12;
+      return '${h12.toString().padLeft(2, '0')}:$min $ampm';
+    }
+    return s;
+  }
+
+  String _formatHoursValue(dynamic v) {
+    if (v == null) return '';
+    if (v is String) {
+      final s = v.trim();
+      if (s.isEmpty) return '';
+      if (s.startsWith('{') || s.startsWith('[')) {
+        try {
+          return _formatHoursValue(jsonDecode(s));
+        } catch (_) {}
+      }
+      return s;
+    }
+    if (v is Map) {
+      if (v['open'] is bool) {
+        if (v['open'] == false) return 'Closed';
+        final from = _format24hTo12h((v['from'] ?? '09:00 AM').toString());
+        final to = _format24hTo12h((v['to'] ?? '08:00 PM').toString());
+        return '${from.isNotEmpty ? from : '09:00 AM'} - ${to.isNotEmpty ? to : '08:00 PM'}';
+      }
+      if (v['closed'] == true || v['closed'] == 1) return 'Closed';
+      dynamic o = v['opening'] ?? v['from'] ?? v['open'];
+      dynamic c = v['closing'] ?? v['to'] ?? v['close'];
+      if (o is List) o = o.isNotEmpty ? o.first : '';
+      if (c is List) c = c.isNotEmpty ? c.first : '';
+      final os = _format24hTo12h((o ?? '').toString());
+      final cs = _format24hTo12h((c ?? '').toString());
+      if (os.isEmpty && cs.isEmpty) return 'Closed';
+      if (os.toLowerCase().contains('closed')) return 'Closed';
+      return '${os.isNotEmpty ? os : '09:00 AM'} - ${cs.isNotEmpty ? cs : '06:00 PM'}';
+    }
+    return v.toString().trim();
+  }
+
   Map<String, String> _getOpeningHours() {
     final out = <String, String>{};
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     final raw = _getMeta('_opening_hours');
-    if (raw != null && raw.startsWith('{')) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          decoded.forEach((k, v) {
-            final key = k.toString().trim();
-            final val = (v ?? '').toString().trim();
-            if (key.isNotEmpty && val.isNotEmpty) {
-              out[key] = val;
-            }
-          });
+    if (raw == null || raw.isEmpty) return out;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        for (int i = 0; i < decoded.length && i < days.length; i++) {
+          final formatted = _formatHoursValue(decoded[i]);
+          if (formatted.isNotEmpty) {
+            out[days[i]] = formatted;
+          }
         }
-      } catch (_) {}
-    }
+      } else if (decoded is Map) {
+        decoded.forEach((k, v) {
+          var key = k.toString().trim();
+          final intIdx = int.tryParse(key);
+          if (intIdx != null && intIdx >= 0 && intIdx < days.length) {
+            key = days[intIdx];
+          } else if (key.isNotEmpty) {
+            key = '${key[0].toUpperCase()}${key.substring(1)}';
+          }
+          final val = _formatHoursValue(v);
+          if (key.isNotEmpty && val.isNotEmpty) {
+            out[key] = val;
+          }
+        });
+      }
+    } catch (_) {}
     return out;
   }
 
@@ -465,27 +526,36 @@ class _ZipBizProviderDetailScreenState
 
   void _initPackages() {
     _packages = [];
+    List<Map<String, dynamic>> rawServicesList = [];
+    try {
+      final rawJson = _getMeta('_laravel_services');
+      if (rawJson != null && rawJson.startsWith('[')) {
+        rawServicesList = (jsonDecode(rawJson) as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+    } catch (_) {}
+
     final menuItems = widget.product.listingMenu;
     if (menuItems != null && menuItems.isNotEmpty) {
       for (var group in menuItems) {
         if (group is ListingMenu) {
+          final groupTitle = (group.title ?? '').trim();
           for (var elem in group.menu) {
             final name = elem.name ?? 'Service Package';
             final price = double.tryParse(elem.price ?? '499') ?? 499.0;
             int? svcId;
-            try {
-              final rawJson = _getMeta('_laravel_services');
-              if (rawJson != null && rawJson.startsWith('[')) {
-                final decoded = jsonDecode(rawJson) as List;
-                final match = decoded.cast<Map>().firstWhere(
-                  (m) => (m['name'] ?? m['title'] ?? '').toString() == name,
-                  orElse: () => <String, dynamic>{},
-                );
-                if (match['id'] != null) svcId = int.tryParse(match['id'].toString());
-              }
-            } catch (_) {}
+            String svcSection = groupTitle;
+            final match = rawServicesList.firstWhere(
+              (m) => (m['name'] ?? m['title'] ?? '').toString() == name,
+              orElse: () => <String, dynamic>{},
+            );
+            if (match['id'] != null) svcId = int.tryParse(match['id'].toString());
+            if (svcSection.isEmpty) {
+              svcSection = (match['section_title'] ?? match['category_name'] ?? 'Services').toString().trim();
+            }
+            if (svcSection.isEmpty) svcSection = 'Services';
             _packages.add({
               if (svcId != null) 'id': svcId,
+              'section_title': svcSection,
               'name': name,
               'price': price,
               'description': elem.description ?? 'Complete expert service with verified tools',
@@ -494,12 +564,14 @@ class _ZipBizProviderDetailScreenState
             });
           }
         } else if (group is Map) {
+          final groupTitle = (group['menu_title'] ?? group['title'] ?? 'Services').toString().trim();
           final elements = group['menu_elements'] ?? group['menu'];
           if (elements is List) {
             for (var elem in elements) {
               final name = elem is Map ? (elem['name']?.toString() ?? 'Service Package') : 'Service Package';
               final price = elem is Map ? (double.tryParse('${elem['price']}') ?? 499.0) : 499.0;
               _packages.add({
+                'section_title': groupTitle.isEmpty ? 'Services' : groupTitle,
                 'name': name,
                 'price': price,
                 'description': elem is Map ? (elem['description']?.toString() ?? 'Complete expert service with verified tools') : 'Complete expert service with verified tools',
@@ -510,18 +582,33 @@ class _ZipBizProviderDetailScreenState
           }
         }
       }
+    } else if (rawServicesList.isNotEmpty) {
+      for (final m in rawServicesList) {
+        final svcSection = (m['section_title'] ?? m['category_name'] ?? 'Services').toString().trim();
+        _packages.add({
+          if (m['id'] != null) 'id': int.tryParse(m['id'].toString()),
+          'section_title': svcSection.isEmpty ? 'Services' : svcSection,
+          'name': (m['name'] ?? m['title'] ?? 'Service Package').toString(),
+          'price': double.tryParse((m['price'] ?? '499').toString()) ?? 499.0,
+          'description': (m['description'] ?? 'Complete expert service with verified tools').toString(),
+          'duration': '60 mins',
+          'image': (m['image_url'] ?? m['image'] ?? '').toString(),
+        });
+      }
     }
 
     if (_packages.isEmpty) {
       final basePrice = double.tryParse(widget.product.price ?? widget.product.regularPrice ?? '499') ?? 499.0;
       _packages = [
         {
+          'section_title': 'Standard Services',
           'name': '${widget.product.name} - Standard Package',
           'price': basePrice,
           'description': 'Comprehensive home service with standard checklist and guaranteed satisfaction',
           'duration': '45 mins',
         },
         {
+          'section_title': 'Standard Services',
           'name': 'Deep Care & Sanitization Add-on',
           'price': 299.0,
           'description': 'High-grade chemical treatment and hygienic final touch',
@@ -1105,77 +1192,135 @@ class _ZipBizProviderDetailScreenState
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Column(
-                          children: _packages.map((pkg) {
-                            final name = pkg['name'] as String;
-                            final price = pkg['price'] as double;
-                            final svcImg = (pkg['image'] ?? '').toString().trim();
-                            final isSelected = _selectedPackageNames.contains(name);
+                        child: Builder(
+                          builder: (context) {
+                            final grouped = <String, List<Map<String, dynamic>>>{};
+                            for (final pkg in _packages) {
+                              final grpName = (pkg['section_title'] ?? 'Services').toString().trim();
+                              final key = grpName.isEmpty ? 'Services' : grpName;
+                              grouped.putIfAbsent(key, () => []).add(pkg);
+                            }
 
-                            return ZipBizCard(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.18) : ZipBizColors.surfaceContainerLowest,
-                              border: Border.all(
-                                color: isSelected ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
-                                width: isSelected ? 1.5 : 1,
-                              ),
-                              onTap: () => _togglePackage(name, price),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  if (svcImg.isNotEmpty) ...[
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: Container(
-                                        width: 68,
-                                        height: 68,
-                                        color: ZipBizColors.surfaceContainer,
-                                        child: Image.network(
-                                          svcImg,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: grouped.entries.map((entry) {
+                                final groupTitle = entry.key;
+                                final items = entry.value;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 6, bottom: 10),
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      decoration: const BoxDecoration(
+                                        border: Border(
+                                          bottom: BorderSide(color: ZipBizColors.primaryContainer, width: 2),
                                         ),
                                       ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: const BoxDecoration(
+                                              color: ZipBizColors.primaryContainer,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              groupTitle,
+                                              style: ZipBizTypography.labelLarge.copyWith(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                                color: const Color(0xFF16151E),
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${items.length} ${items.length == 1 ? 'service' : 'services'}',
+                                            style: const TextStyle(fontSize: 11.5, color: Colors.grey, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                    const SizedBox(width: 12),
+                                    ...items.map((pkg) {
+                                      final name = pkg['name'] as String;
+                                      final price = pkg['price'] as double;
+                                      final svcImg = (pkg['image'] ?? '').toString().trim();
+                                      final isSelected = _selectedPackageNames.contains(name);
+
+                                      return ZipBizCard(
+                                        margin: const EdgeInsets.only(bottom: 10),
+                                        color: isSelected ? ZipBizColors.primaryFixed.withOpacity(0.18) : ZipBizColors.surfaceContainerLowest,
+                                        border: Border.all(
+                                          color: isSelected ? ZipBizColors.primaryContainer : ZipBizColors.surfaceContainer,
+                                          width: isSelected ? 1.5 : 1,
+                                        ),
+                                        onTap: () => _togglePackage(name, price),
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.center,
+                                          children: [
+                                            if (svcImg.isNotEmpty) ...[
+                                              ClipRRect(
+                                                borderRadius: BorderRadius.circular(10),
+                                                child: Container(
+                                                  width: 68,
+                                                  height: 68,
+                                                  color: ZipBizColors.surfaceContainer,
+                                                  child: Image.network(
+                                                    svcImg,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                            ],
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(name, style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    '₹${price.toStringAsFixed(0)}',
+                                                    style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15.5, color: ZipBizColors.primary, fontWeight: FontWeight.w800),
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Text(pkg['description'], maxLines: 2, overflow: TextOverflow.ellipsis, style: ZipBizTypography.bodySmall),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            InkWell(
+                                              onTap: () => _togglePackage(name, price),
+                                              borderRadius: BorderRadius.circular(8),
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                                decoration: BoxDecoration(
+                                                  color: isSelected ? ZipBizColors.primaryContainer : Colors.white,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                  border: Border.all(color: ZipBizColors.primaryContainer, width: 1.2),
+                                                ),
+                                                child: Text(
+                                                  isSelected ? 'ADDED ✓' : 'ADD',
+                                                  textAlign: TextAlign.center,
+                                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isSelected ? Colors.white : ZipBizColors.primaryContainer),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                    const SizedBox(height: 6),
                                   ],
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(name, style: ZipBizTypography.labelLarge.copyWith(fontSize: 15)),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          '₹${price.toStringAsFixed(0)}',
-                                          style: ZipBizTypography.headlineSmall.copyWith(fontSize: 15.5, color: ZipBizColors.primary, fontWeight: FontWeight.w800),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(pkg['description'], maxLines: 2, overflow: TextOverflow.ellipsis, style: ZipBizTypography.bodySmall),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  InkWell(
-                                    onTap: () => _togglePackage(name, price),
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                      decoration: BoxDecoration(
-                                        color: isSelected ? ZipBizColors.primaryContainer : Colors.white,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: ZipBizColors.primaryContainer, width: 1.2),
-                                      ),
-                                      child: Text(
-                                        isSelected ? 'ADDED ✓' : 'ADD',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isSelected ? Colors.white : ZipBizColors.primaryContainer),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                );
+                              }).toList(),
                             );
-                          }).toList(),
+                          },
                         ),
                       ),
                     ],

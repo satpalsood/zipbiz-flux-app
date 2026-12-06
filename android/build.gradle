@@ -16,6 +16,15 @@ allprojects {
 
         maven {
             url  "https://phonepe.mycloudrepo.io/public/repositories/phonepe-intentsdk-android"
+            content {
+                includeGroup "phonepe.intentsdk.android.release"
+            }
+        }
+    }
+
+    configurations.configureEach {
+        resolutionStrategy {
+            force 'com.facebook.android:facebook-android-sdk:17.0.2'
         }
     }
 }

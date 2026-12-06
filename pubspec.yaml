@@ -172,10 +172,6 @@ dependencies:
     git:
       url: https://github.com/inspireui/razorpay-flutter.git
       ref: 377f0a6a2d0aa1202edef638508ddb708f658bf5
-  paytm_allinonesdk:
-    git:
-      url: https://github.com/inspireui/paytm_allinonesdk.git
-      ref: 5a1e27bbf583388fb14470f90f078ed962b0c444
   sms_autofill:
     git:
       url: https://github.com/inspireui/sms_autofill.git # Fix issue to compatible with Flutter 3.29

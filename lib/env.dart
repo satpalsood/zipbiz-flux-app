@@ -1216,7 +1216,7 @@ Map<String, dynamic> environment = {
     "paymentMethodId": "paytm",
     "merchantId": "your-merchant-id",
     "production": false,
-    "enabled": true
+    "enabled": false
   },
   "payStackConfig": {
     'paymentMethodId': 'paystack',

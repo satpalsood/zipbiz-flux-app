@@ -1207,12 +1207,22 @@ class _ZipBizVendorDashboardScreenState
   List<Map<String, dynamic>> _extractJobServices(dynamic job, String businessTitle, dynamic fallbackPrice) {
     final rawServices = job['services'] ?? job['service_items'] ?? job['items'] ?? job['order_items'] ?? job['service'];
     final List<Map<String, dynamic>> services = [];
+    String extractServiceName(Map m) {
+      final direct = (m['name'] ?? m['title'] ?? m['service_name'] ?? m['label'] ?? '').toString().trim();
+      if (direct.isNotEmpty && direct.toLowerCase() != 'null') return direct;
+      if (m['service'] is Map) {
+        final nested = (m['service']['name'] ?? m['service']['title'] ?? m['service']['service_name'] ?? '').toString().trim();
+        if (nested.isNotEmpty && nested.toLowerCase() != 'null') return nested;
+      }
+      return '';
+    }
+
     if (rawServices is List) {
       for (final s in rawServices) {
         if (s is Map) {
           final m = Map<String, dynamic>.from(s);
-          final nm = (m['name'] ?? m['title'] ?? m['service_name'] ?? '').toString().trim();
-          if (nm.isNotEmpty && nm.toLowerCase() != 'null') {
+          final nm = extractServiceName(m);
+          if (nm.isNotEmpty) {
             m['name'] = nm;
             services.add(m);
           }
@@ -1222,8 +1232,8 @@ class _ZipBizVendorDashboardScreenState
       }
     } else if (rawServices is Map) {
       final m = Map<String, dynamic>.from(rawServices);
-      final nm = (m['name'] ?? m['title'] ?? m['service_name'] ?? '').toString().trim();
-      if (nm.isNotEmpty && nm.toLowerCase() != 'null') {
+      final nm = extractServiceName(m);
+      if (nm.isNotEmpty) {
         m['name'] = nm;
         services.add(m);
       }
@@ -1231,7 +1241,12 @@ class _ZipBizVendorDashboardScreenState
       services.add({'name': rawServices.toString().trim(), 'price': fallbackPrice});
     }
     if (services.isEmpty) {
-      services.add({'name': 'Service Package', 'price': fallbackPrice});
+      final summary = (job['services_summary'] ?? job['service_name'] ?? '').toString().trim();
+      if (summary.isNotEmpty && summary.toLowerCase() != 'null' && summary.toLowerCase() != 'service package') {
+        services.add({'name': summary, 'price': fallbackPrice});
+      } else {
+        services.add({'name': '$businessTitle Service', 'price': fallbackPrice});
+      }
     }
     return services;
   }

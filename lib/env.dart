@@ -441,40 +441,42 @@ Map<String, dynamic> environment = {
   "onBoardingConfig": {
     'enableOnBoarding': true,
     'version': 1,
-    'autoCropImageByDesign': true,
+    'autoCropImageByDesign': false,
     'isOnlyShowOnFirstTime': true,
-    'showLanguage': true,
+    'showLanguage': false,
     'showLanguagePopup': false,
     'data': [
       {
-        'title': 'Welcome to FluxStore',
-        'image': 'assets/images/fogg-delivery-1.png',
-        'desc': 'Fluxstore is on the way to serve you. '
-      },
-      {
-        'title': 'Connect Surrounding World',
-        'image': 'assets/images/fogg-uploading-1.png',
+        'title': 'Welcome to ZipBiz',
+        'image': 'assets/images/onboarding_welcome.png',
         'desc':
-            'See all things happening around you just by a click in your phone. Fast, convenient and clean.'
+            'Discover background-verified local professionals for cleaning, repairs, salon, and home care right in your area.'
       },
       {
-        'title': "Let's Get Started",
-        'image': 'assets/images/fogg-order-completed.png',
-        'desc': "Waiting no more, let's see what we get!"
+        'title': 'Live Slots & Transparent Pricing',
+        'image': 'assets/images/onboarding_booking.png',
+        'desc':
+            'Compare real customer reviews, upfront service packages, coupons, and book exact arrival time slots in seconds.'
+      },
+      {
+        'title': 'OTP-Secured Doorstep Service',
+        'image': 'assets/images/onboarding_secure.png',
+        'desc':
+            'Stay protected with start & finish OTP verification, flexible online or cash payments, and instant GST invoices.'
       }
     ],
   },
 
   "vendorOnBoardingData": [
     {
-      'title': 'Welcome aboard',
-      'image': 'assets/images/searching.png',
-      'desc': 'Just a few more steps to become our vendor'
+      'title': 'Grow Your Business with ZipBiz',
+      'image': 'assets/images/onboarding_welcome.png',
+      'desc': 'Reach thousands of local customers actively booking verified doorstep services every day.'
     },
     {
-      'title': 'Let\'s Get Started',
-      'image': 'assets/images/manage.png',
-      'desc': 'Good Luck for great beginnings.'
+      'title': 'Manage Jobs, Slots & Earnings',
+      'image': 'assets/images/onboarding_secure.png',
+      'desc': 'Accept orders, verify customer OTPs, track commissions, and request fast payouts straight from the app.'
     }
   ],
 
@@ -1679,12 +1681,12 @@ Map<String, dynamic> environment = {
     "enable": true,
 
     /// duration in milliseconds, used for all types except "rive" and "flare"
-    "duration": 2200,
+    "duration": 1400,
 
     ///  Type should be: 'fade-in', 'zoom-in', 'zoom-out', 'top-down', 'rive', 'flare', 'static'
     "type": "fade-in",
-    "image": "assets/images/splashscreen.png",
-    "boxFit": "cover",
+    "image": "assets/images/splash_logo_white.png",
+    "boxFit": "contain",
     "backgroundColor": "#310E62",
     "paddingTop": 0,
     "paddingBottom": 0,

@@ -207,12 +207,14 @@ class ListingBooking {
     if (laravelSvcList is List) {
       for (var item in laravelSvcList) {
         if (item is Map) {
-          final qty = int.tryParse((item['quantity'] ?? '1').toString()) ?? 1;
-          final unitPrice = double.tryParse((item['price'] ?? '0').toString()) ?? 0.0;
+          final qty = int.tryParse((item['quantity'] ?? item['guests'] ?? item['countable'] ?? '1').toString()) ?? 1;
+          final nested = item['service'] is Map ? Map<String, dynamic>.from(item['service']) : null;
+          final unitPrice = double.tryParse((item['price'] ?? nested?['price'] ?? '0').toString()) ?? 0.0;
+          final svcName = (item['name'] ?? item['title'] ?? item['service_name'] ?? nested?['name'] ?? nested?['title'] ?? 'Service').toString();
           servicesSubtotal += unitPrice * qty;
           services.add({
             'id': (item['id'] ?? '').toString(),
-            'name': (item['name'] ?? 'Service').toString(),
+            'name': svcName,
             'price': unitPrice.toStringAsFixed(0),
             'quantity': qty.toString(),
           });

@@ -141,6 +141,81 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   bool _saveNewAddress = true;
   String? _appliedCouponCode;
   double _couponDiscount = 0.0;
+  bool _isValidatingCoupon = false;
+  String? _couponError;
+
+  List<Map<String, dynamic>> get _availableCoupons {
+    final out = <Map<String, dynamic>>[];
+    for (final m in widget.product.metaData) {
+      if (m['key'] == '_coupons') {
+        try {
+          final decoded = m['value'] is String ? jsonDecode(m['value']) : m['value'];
+          if (decoded is List) {
+            for (final c in decoded) {
+              if (c is Map) out.add(Map<String, dynamic>.from(c));
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    return out;
+  }
+
+  Future<void> _applyCouponCode([String? overrideCode]) async {
+    final code = (overrideCode ?? _couponController.text).trim().toUpperCase();
+    if (code.isEmpty) {
+      setState(() => _couponError = 'Please enter a coupon code.');
+      return;
+    }
+    if (overrideCode != null) {
+      _couponController.text = code;
+    }
+    final listingId = int.tryParse(widget.product.id ?? '0') ?? 0;
+    setState(() {
+      _isValidatingCoupon = true;
+      _couponError = null;
+    });
+    try {
+      final res = await ZipBizApiService().validateCoupon(
+        code: code,
+        listingId: listingId,
+        subtotal: widget.totalPrice,
+      );
+      final disc = double.tryParse('${res['discount'] ?? 0}') ?? 0.0;
+      if (mounted) {
+        setState(() {
+          _appliedCouponCode = code;
+          _couponDiscount = disc;
+          _isValidatingCoupon = false;
+          _couponError = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Coupon $code applied! You save ₹${disc.toStringAsFixed(0)}'),
+            backgroundColor: ZipBizColors.statusOpen,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _appliedCouponCode = null;
+          _couponDiscount = 0.0;
+          _isValidatingCoupon = false;
+          _couponError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  void _removeCoupon() {
+    setState(() {
+      _couponController.clear();
+      _appliedCouponCode = null;
+      _couponDiscount = 0.0;
+      _couponError = null;
+    });
+  }
 
   int get _slotInterval {
     try {
@@ -273,7 +348,8 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   void initState() {
     super.initState();
     _selectedDate = DateTime.now();
-    _selectedTimeSlot = _computedSlots.first;
+    final initialSlots = _computedSlots;
+    _selectedTimeSlot = initialSlots.isNotEmpty ? initialSlots.first : '10:00 AM - 12:00 PM';
     _initRazorpay();
     _loadFeesAndPaymentSettings();
     _prefillUser();
@@ -347,10 +423,16 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
       try {
         final addrs = await ZipBizApiService().getSavedAddresses(user);
         if (mounted && addrs.isNotEmpty) {
+          final normalizedAddrs = <Map<String, dynamic>>[];
+          for (var i = 0; i < addrs.length; i++) {
+            final row = Map<String, dynamic>.from(addrs[i]);
+            row['__uid'] = 'addr_${i}_${row['id'] ?? i}';
+            normalizedAddrs.add(row);
+          }
           setState(() {
-            _savedAddresses = addrs;
-            final first = addrs.first;
-            _selectedSavedAddressId = (first['id'] ?? '0').toString();
+            _savedAddresses = normalizedAddrs;
+            final first = normalizedAddrs.first;
+            _selectedSavedAddressId = first['__uid'].toString();
             _houseController.text = first['address_line']?.toString() ?? _houseController.text;
             if ((first['city'] ?? '').toString().isNotEmpty) {
               _streetController.text = first['city'].toString();
@@ -721,7 +803,8 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
       appBar: const ZipBizTopHeader(showBackButton: true),
       body: Stack(
         children: [
-          SingleChildScrollView(
+          Positioned.fill(
+            child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: 120),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -760,7 +843,11 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                                 height: 50,
                                 color: ZipBizColors.surfaceContainer,
                                 child: (widget.product.imageFeature != null && widget.product.imageFeature!.isNotEmpty)
-                                    ? Image.network(widget.product.imageFeature!, fit: BoxFit.cover)
+                                    ? Image.network(
+                                        widget.product.imageFeature!,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => const Icon(Icons.cleaning_services, color: ZipBizColors.primaryContainer),
+                                      )
                                     : const Icon(Icons.cleaning_services, color: ZipBizColors.primaryContainer),
                               ),
                             ),
@@ -778,22 +865,35 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                           ],
                         ),
                         const Divider(height: 20),
-                        ...widget.selectedPackages.map((pkg) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.check_circle, size: 14, color: ZipBizColors.primaryContainer),
-                                  const SizedBox(width: 6),
-                                  Text(pkg['name'] ?? 'Package', style: ZipBizTypography.bodySmall),
-                                ],
-                              ),
-                              Text('₹${(pkg['price'] as double).toStringAsFixed(0)}', style: ZipBizTypography.labelMedium.copyWith(fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                        )),
+                        ...widget.selectedPackages.map((pkg) {
+                          final pkgPrice = double.tryParse('${pkg['price'] ?? 0}') ?? 0.0;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.check_circle, size: 14, color: ZipBizColors.primaryContainer),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          (pkg['name'] ?? 'Package').toString(),
+                                          style: ZipBizTypography.bodySmall,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text('₹${pkgPrice.toStringAsFixed(0)}', style: ZipBizTypography.labelMedium.copyWith(fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          );
+                        }),
                       ],
                     ),
                   ),
@@ -977,23 +1077,11 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                         child: Column(
                         children: [
                           if (_savedAddresses.isNotEmpty) ...[
-                            DropdownButtonFormField<String>(
-                              value: _selectedSavedAddressId,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                labelText: 'Saved Addresses',
-                                labelStyle: const TextStyle(fontSize: 13),
-                                filled: true,
-                                fillColor: const Color(0xFFF9FAFB),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
-                                ),
-                              ),
-                              items: [
-                                ..._savedAddresses.map((addr) {
-                                  final idStr = (addr['id'] ?? '0').toString();
+                            Builder(builder: (context) {
+                              final dropdownItems = <DropdownMenuItem<String>>[
+                                ..._savedAddresses.asMap().entries.map((entry) {
+                                  final addr = entry.value;
+                                  final idStr = (addr['__uid'] ?? 'addr_${entry.key}_${addr['id'] ?? entry.key}').toString();
                                   final label = (addr['label'] ?? '').toString();
                                   final line = (addr['address_line'] ?? '').toString();
                                   final city = (addr['city'] ?? '').toString();
@@ -1007,29 +1095,48 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                                   value: '__new__',
                                   child: Text('+ Add a new address', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFFFF6B00))),
                                 ),
-                              ],
-                              onChanged: (val) {
-                                setState(() {
-                                  _selectedSavedAddressId = val;
-                                  if (val == '__new__') {
-                                    _houseController.clear();
-                                    _saveNewAddress = true;
-                                  } else {
-                                    final match = _savedAddresses.firstWhere(
-                                      (a) => (a['id'] ?? '0').toString() == val,
-                                      orElse: () => <String, dynamic>{},
-                                    );
-                                    if (match.isNotEmpty) {
-                                      _houseController.text = (match['address_line'] ?? '').toString();
-                                      if ((match['city'] ?? '').toString().isNotEmpty) {
-                                        _streetController.text = match['city'].toString();
+                              ];
+                              final safeVal = dropdownItems.any((it) => it.value == _selectedSavedAddressId)
+                                  ? _selectedSavedAddressId
+                                  : '__new__';
+                              return DropdownButtonFormField<String>(
+                                value: safeVal,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: 'Saved Addresses',
+                                  labelStyle: const TextStyle(fontSize: 13),
+                                  filled: true,
+                                  fillColor: const Color(0xFFF9FAFB),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                                  ),
+                                ),
+                                items: dropdownItems,
+                                onChanged: (val) {
+                                  setState(() {
+                                    _selectedSavedAddressId = val;
+                                    if (val == '__new__') {
+                                      _houseController.clear();
+                                      _saveNewAddress = true;
+                                    } else {
+                                      final match = _savedAddresses.firstWhere(
+                                        (a) => a['__uid']?.toString() == val || a['id']?.toString() == val,
+                                        orElse: () => <String, dynamic>{},
+                                      );
+                                      if (match.isNotEmpty) {
+                                        _houseController.text = (match['address_line'] ?? '').toString();
+                                        if ((match['city'] ?? '').toString().isNotEmpty) {
+                                          _streetController.text = match['city'].toString();
+                                        }
                                       }
+                                      _saveNewAddress = false;
                                     }
-                                    _saveNewAddress = false;
-                                  }
-                                });
-                              },
-                            ),
+                                  });
+                                },
+                              );
+                            }),
                             const SizedBox(height: 12),
                           ],
                           TextFormField(
@@ -1143,6 +1250,91 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                           ),
                         ],
                         ),
+                      ),
+                    ),
+                  ),
+
+                  // Apply Coupon Section
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Text('Offers & Coupons', style: ZipBizTypography.headlineSmall),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: ZipBizCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _couponController,
+                                  textCapitalization: TextCapitalization.characters,
+                                  enabled: _appliedCouponCode == null,
+                                  decoration: InputDecoration(
+                                    hintText: 'Enter coupon code',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: const Color(0xFFF9FAFB),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              SizedBox(
+                                height: 42,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _appliedCouponCode != null ? Colors.red.shade600 : ZipBizColors.primaryContainer,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                  onPressed: _isValidatingCoupon
+                                      ? null
+                                      : (_appliedCouponCode != null ? _removeCoupon : () => _applyCouponCode()),
+                                  child: _isValidatingCoupon
+                                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                      : Text(_appliedCouponCode != null ? 'Remove' : 'Apply', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_couponError != null) ...[
+                            const SizedBox(height: 6),
+                            Text(_couponError!, style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.w600)),
+                          ] else if (_appliedCouponCode != null && _couponDiscount > 0) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Coupon "$_appliedCouponCode" applied — saved ₹${_couponDiscount.toStringAsFixed(0)}!',
+                              style: TextStyle(color: Colors.green.shade700, fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                          if (_availableCoupons.isNotEmpty && _appliedCouponCode == null) ...[
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: _availableCoupons.map((c) {
+                                final code = (c['code'] ?? '').toString().trim();
+                                if (code.isEmpty) return const SizedBox.shrink();
+                                final val = (c['discount_value'] ?? c['amount'] ?? 0).toString();
+                                final type = (c['discount_type'] ?? 'percentage').toString().toLowerCase();
+                                final badge = type.contains('percent') ? '$val% OFF' : '₹$val OFF';
+                                return ActionChip(
+                                  backgroundColor: Colors.purple.shade50,
+                                  side: BorderSide(color: Colors.purple.shade200),
+                                  label: Text('$code ($badge)', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.purple)),
+                                  onPressed: _isValidatingCoupon ? null : () => _applyCouponCode(code),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
@@ -1356,6 +1548,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                   ),
                 ],
               ],
+            ),
             ),
           ),
 

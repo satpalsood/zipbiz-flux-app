@@ -287,26 +287,38 @@ class ZipBizCartManager {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                           onPressed: () {
-                            Navigator.pop(ctx);
-                            final first = _items.first;
-                            if (first.product != null) {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ZipBizBookingFlowScreen(
-                                    product: first.product!,
-                                    totalPrice: totalPrice,
-                                    selectedPackages: _items.map((i) => {
+                            final first = _items.isNotEmpty ? _items.first : null;
+                            final selectedPackages = _items
+                                .map((i) => <String, dynamic>{
                                       if (i.serviceId != null) 'id': i.serviceId,
                                       'name': i.title,
-                                      'price': i.price,
+                                      'price': i.price.toDouble(),
                                       'duration': i.duration,
-                                    }).toList(),
+                                    })
+                                .toList();
+                            final computedTotal = totalPrice;
+                            NavigatorState? rootNav;
+                            try {
+                              rootNav = Navigator.of(context, rootNavigator: true);
+                            } catch (_) {
+                              rootNav = Navigator.of(ctx, rootNavigator: true);
+                            }
+                            final safeContext = context.mounted ? context : rootNav.context;
+                            Navigator.of(ctx).pop();
+                            if (first?.product != null) {
+                              Future.microtask(() {
+                                rootNav?.push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ZipBizBookingFlowScreen(
+                                      product: first!.product!,
+                                      totalPrice: computedTotal,
+                                      selectedPackages: selectedPackages,
+                                    ),
                                   ),
-                                ),
-                              );
-                            } else {
-                              ScaffoldMessenger.of(context).showSnackBar(
+                                );
+                              });
+                            } else if (safeContext.mounted) {
+                              ScaffoldMessenger.of(safeContext).showSnackBar(
                                 const SnackBar(content: Text('Please select a business to finalize booking.')),
                               );
                             }

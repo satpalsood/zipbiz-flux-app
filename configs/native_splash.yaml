@@ -4,9 +4,7 @@ flutter_native_splash:
   web: false
   color: "#310E62"
   color_dark: "#310E62"
-  background_image: "assets/images/splashscreen.png"
-  background_image_dark: "assets/images/splashscreen.png"
   android_12:
     color: "#310E62"
     color_dark: "#310E62"
-    image: "assets/images/app_icon_transparent.png"
+    image: "assets/images/splash_empty.png"

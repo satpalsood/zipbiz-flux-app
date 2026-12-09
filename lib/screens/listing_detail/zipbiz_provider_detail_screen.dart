@@ -1,3 +1,4 @@
+import '../../app.dart';
 import '../../core/state/zipbiz_bookmark_manager.dart';
 import '../services/zipbiz_services_directory_screen.dart';
 import 'dart:convert';
@@ -1917,8 +1918,8 @@ class _ZipBizProviderDetailScreenState
 
                         ZipBizCartManager.syncFromSelectedServices(p, selectedItems, context: context);
 
-                        Navigator.push(
-                          context,
+                        final nav = App.fluxStoreNavigatorKey.currentState ?? Navigator.of(context, rootNavigator: true);
+                        nav.push(
                           MaterialPageRoute(
                             builder: (context) => ZipBizBookingFlowScreen(
                               product: p,

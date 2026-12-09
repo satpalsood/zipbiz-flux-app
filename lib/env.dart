@@ -1685,7 +1685,7 @@ Map<String, dynamic> environment = {
 
     ///  Type should be: 'fade-in', 'zoom-in', 'zoom-out', 'top-down', 'rive', 'flare', 'static'
     "type": "fade-in",
-    "image": "assets/images/splash_logo_white.png",
+    "image": "assets/images/splash_pin_orange.png",
     "boxFit": "contain",
     "backgroundColor": "#310E62",
     "paddingTop": 0,

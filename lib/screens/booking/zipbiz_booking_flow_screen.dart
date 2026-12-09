@@ -63,9 +63,17 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   int? _pendingBookingId;
   String? _lastRzpOrderId;
 
+  List<Map<dynamic, dynamic>> get _safeMetaData {
+    try {
+      return widget.product.metaData.whereType<Map>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   List<Map<String, dynamic>> get _mandatoryFeesList {
     final out = <Map<String, dynamic>>[];
-    for (final m in widget.product.metaData) {
+    for (final m in _safeMetaData) {
       if (m['key'] == '_mandatory_fees') {
         final raw = m['value'];
         dynamic decoded = raw;
@@ -90,7 +98,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
     if (_mandatoryFeesList.isNotEmpty) {
       return _mandatoryFeesList.fold(0.0, (sum, f) => sum + (double.tryParse('${f['price'] ?? 0}') ?? 0.0));
     }
-    final customFeeMeta = widget.product.metaData.firstWhere(
+    final customFeeMeta = _safeMetaData.firstWhere(
       (m) => m['key'] == '_additional_fee_amount' || m['key'] == 'additional_fee_amount' || m['key'] == '_visiting_fee',
       orElse: () => {},
     );
@@ -98,7 +106,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   }
 
   double get _minBookingValue {
-    for (final m in widget.product.metaData) {
+    for (final m in _safeMetaData) {
       if (m['key'] == '_min_booking_value') {
         return double.tryParse((m['value'] ?? '0').toString()) ?? 0.0;
       }
@@ -146,7 +154,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
   List<Map<String, dynamic>> get _availableCoupons {
     final out = <Map<String, dynamic>>[];
-    for (final m in widget.product.metaData) {
+    for (final m in _safeMetaData) {
       if (m['key'] == '_coupons') {
         try {
           final decoded = m['value'] is String ? jsonDecode(m['value']) : m['value'];
@@ -219,7 +227,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
   int get _slotInterval {
     try {
-      for (var item in widget.product.metaData) {
+      for (var item in _safeMetaData) {
         if (item['key'] == '_slot_interval') {
           return int.tryParse(item['value']?.toString() ?? '3') ?? 3;
         }
@@ -249,7 +257,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
         }
       }
 
-      for (var item in widget.product.metaData) {
+      for (var item in _safeMetaData) {
         final k = item['key']?.toString();
         if (k == '_slots' || k == 'slots') {
           final raw = item['value'];
@@ -379,7 +387,7 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
   }
 
   Future<void> _loadFeesAndPaymentSettings() async {
-    for (final m in widget.product.metaData) {
+    for (final m in _safeMetaData) {
       if (m['key'] == '_admin_fees') {
         try {
           final parsed = m['value'] is String ? jsonDecode(m['value']) : m['value'];
@@ -675,8 +683,19 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
             }
           }
         } else if (_razorpay != null) {
-          launchedNativeRzp = true;
-          _razorpay!.open(options);
+          if (keyId.isEmpty || amountPaise <= 0 || rzpOrderId.isEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Online payment order could not be initialized. Please try again or pay on service.'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+          } else {
+            launchedNativeRzp = true;
+            _razorpay!.open(options);
+          }
         } else {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -773,14 +792,14 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final customFeeMeta = widget.product.metaData.firstWhere(
+    final customFeeMeta = _safeMetaData.firstWhere(
       (m) =>
           m['key'] == '_additional_fee_amount' ||
           m['key'] == 'additional_fee_amount' ||
           m['key'] == '_visiting_fee',
       orElse: () => {},
     );
-    final customFeeLabelMeta = widget.product.metaData.firstWhere(
+    final customFeeLabelMeta = _safeMetaData.firstWhere(
       (m) =>
           m['key'] == '_additional_fee_label' ||
           m['key'] == 'additional_fee_label',
@@ -1030,14 +1049,18 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                                 size: 20,
                               ),
                               const SizedBox(width: 12),
-                              Text(
-                                slot,
-                                style: ZipBizTypography.labelLarge.copyWith(
-                                  fontSize: 14,
-                                  color: isAvailable ? null : Colors.grey,
+                              Expanded(
+                                child: Text(
+                                  slot,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ZipBizTypography.labelLarge.copyWith(
+                                    fontSize: 14,
+                                    color: isAvailable ? null : Colors.grey,
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
+                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                 decoration: BoxDecoration(
@@ -1443,12 +1466,14 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                                 ),
                                 const Icon(Icons.payments_outlined, color: ZipBizColors.secondary),
                                 const SizedBox(width: 10),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Cash on Service', style: ZipBizTypography.labelLarge),
-                                    Text('Pay after technician completes the job', style: ZipBizTypography.bodySmall),
-                                  ],
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Cash on Service', style: ZipBizTypography.labelLarge),
+                                      Text('Pay after technician completes the job', style: ZipBizTypography.bodySmall),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -1480,7 +1505,8 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text((mf['title'] ?? 'Mandatory Fee').toString(), style: ZipBizTypography.bodySmall),
+                                  Expanded(child: Text((mf['title'] ?? 'Mandatory Fee').toString(), style: ZipBizTypography.bodySmall)),
+                                  const SizedBox(width: 8),
                                   Text('₹${(double.tryParse('${mf['price'] ?? 0}') ?? 0.0).toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
                                 ],
                               ),
@@ -1490,7 +1516,8 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(customFeeLabel, style: ZipBizTypography.bodySmall),
+                                Expanded(child: Text(customFeeLabel, style: ZipBizTypography.bodySmall)),
+                                const SizedBox(width: 8),
                                 Text('₹${customFee.toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
                               ],
                             ),
@@ -1500,7 +1527,8 @@ class _ZipBizBookingFlowScreenState extends State<ZipBizBookingFlowScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text((af['label'] ?? 'Platform Fee').toString(), style: ZipBizTypography.bodySmall),
+                                Expanded(child: Text((af['label'] ?? 'Platform Fee').toString(), style: ZipBizTypography.bodySmall)),
+                                const SizedBox(width: 8),
                                 Text('₹${(double.tryParse('${af['amount'] ?? 0}') ?? 0.0).toStringAsFixed(0)}', style: ZipBizTypography.labelLarge),
                               ],
                             ),

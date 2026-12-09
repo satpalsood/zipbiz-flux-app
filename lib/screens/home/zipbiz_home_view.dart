@@ -1430,7 +1430,6 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                     String rating;
                     String price;
                     String avatar;
-                    bool hasLogo = false;
 
                     if (hasLive) {
                       liveProvider = _popularProviders[index];
@@ -1442,9 +1441,7 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                       final feat = (liveProvider.imageFeature?.isNotEmpty ?? false)
                           ? liveProvider.imageFeature!
                           : (liveProvider.images.isNotEmpty ? liveProvider.images.first : '');
-                      final logoOnly = (liveProvider.vendorAdminImageFeature ?? '').trim();
-                      hasLogo = logoOnly.isNotEmpty && logoOnly != feat;
-                      avatar = hasLogo ? logoOnly : feat;
+                      avatar = feat;
                     } else {
                       name = 'Professional Partner';
                       rating = '4.9 (100+ reviews)';
@@ -1497,26 +1494,14 @@ class _ZipBizHomeViewState extends State<ZipBizHomeView> {
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(8.5),
                                     child: avatar.isNotEmpty
-                                        ? (hasLogo
-                                            ? Padding(
-                                                padding: const EdgeInsets.all(4),
-                                                child: FluxImage(
-                                                  imageUrl: avatar,
-                                                  fit: BoxFit.contain,
-                                                  errorWidget: Container(
-                                                    color: Colors.grey.shade100,
-                                                    child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
-                                                  ),
-                                                ),
-                                              )
-                                            : FluxImage(
-                                                imageUrl: avatar,
-                                                fit: BoxFit.cover,
-                                                errorWidget: Container(
-                                                  color: Colors.grey.shade100,
-                                                  child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
-                                                ),
-                                              ))
+                                        ? FluxImage(
+                                            imageUrl: avatar,
+                                            fit: BoxFit.cover,
+                                            errorWidget: Container(
+                                              color: Colors.grey.shade100,
+                                              child: const Icon(Icons.storefront, color: Colors.grey, size: 22),
+                                            ),
+                                          )
                                         : Container(
                                             color: Colors.grey.shade100,
                                             child: const Icon(Icons.storefront, color: Colors.grey, size: 22),

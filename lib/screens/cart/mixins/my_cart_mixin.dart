@@ -10,12 +10,14 @@ import '../../../common/tools/biometrics_tools.dart';
 import '../../../common/tools/flash.dart';
 import '../../../common/tools/navigate_tools.dart';
 import '../../../common/tools/price_tools.dart';
+import '../../../core/state/zipbiz_cart_manager.dart';
 import '../../../menu/maintab_delegate.dart';
 import '../../../models/index.dart';
 import '../../../routes/flux_navigate.dart';
 import '../../../services/service_config.dart';
 import '../../../services/services.dart';
 import '../../../widgets/product/product_bottom_sheet.dart';
+import '../../booking/zipbiz_booking_flow_screen.dart';
 import '../../checkout/checkout_screen.dart';
 
 mixin MyCartMixin<T extends StatefulWidget> on State<T> {
@@ -54,6 +56,28 @@ mixin MyCartMixin<T extends StatefulWidget> on State<T> {
   }
 
   void onCheckout(CartModel model) {
+    if (ZipBizCartManager.items.isNotEmpty && ZipBizCartManager.items.first.product != null) {
+      final first = ZipBizCartManager.items.first;
+      final packages = ZipBizCartManager.items
+          .map((i) => <String, dynamic>{
+                if (i.serviceId != null) 'id': i.serviceId,
+                'name': i.title,
+                'price': i.price.toDouble(),
+                'duration': i.duration,
+              })
+          .toList();
+      Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute(
+          builder: (_) => ZipBizBookingFlowScreen(
+            product: first.product!,
+            selectedPackages: packages,
+            totalPrice: ZipBizCartManager.totalPrice,
+          ),
+        ),
+      );
+      return;
+    }
+
     var isLoggedIn = Provider.of<UserModel>(context, listen: false).loggedIn;
     final appModel = Provider.of<AppModel>(context, listen: false);
     final currencyRate = appModel.currencyRate;

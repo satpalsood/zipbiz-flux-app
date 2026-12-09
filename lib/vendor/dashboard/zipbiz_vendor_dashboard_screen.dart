@@ -2856,32 +2856,27 @@ class _ZipBizVendorDashboardScreenState
                         onPressed: () => _deleteListing(id),
                       ),
                       const SizedBox(width: 8),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: ZipBizColors.primaryContainer,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                          minimumSize: const Size(76, 38),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          alignment: Alignment.center,
-                        ),
-                        onPressed: () => _openEditListing(Map<String, dynamic>.from(item)),
-                        child: const Center(
-                          widthFactor: 1,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Icon(Icons.edit, size: 15),
-                              SizedBox(width: 6),
-                              Text(
-                                'Edit',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontWeight: FontWeight.bold, height: 1.0),
-                              ),
-                            ],
+                      SizedBox(
+                        height: 36,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: ZipBizColors.primaryContainer,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
+                            minimumSize: const Size(76, 36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            alignment: Alignment.center,
+                          ),
+                          onPressed: () => _openEditListing(Map<String, dynamic>.from(item)),
+                          child: const Text(
+                            'Edit',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),

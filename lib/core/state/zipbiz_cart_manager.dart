@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../app.dart';
 import '../../models/entities/product.dart';
 import '../../core/theme/zipbiz_colors.dart';
 import '../../core/theme/zipbiz_typography.dart';
@@ -128,7 +129,12 @@ class ZipBizCartManager {
         action: SnackBarAction(
           label: 'VIEW CART',
           textColor: Colors.white,
-          onPressed: () => showCartModal(context),
+          onPressed: () {
+            final safeCtx = App.fluxStoreNavigatorKey.currentContext ?? (context.mounted ? context : null);
+            if (safeCtx != null) {
+              showCartModal(safeCtx);
+            }
+          },
         ),
       ),
     );
@@ -149,8 +155,10 @@ class ZipBizCartManager {
   }
 
   static void showCartModal(BuildContext context) {
+    final hostContext = App.fluxStoreNavigatorKey.currentContext ?? context;
     showModalBottomSheet(
-      context: context,
+      context: hostContext,
+      useRootNavigator: true,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -297,17 +305,12 @@ class ZipBizCartManager {
                                     })
                                 .toList();
                             final computedTotal = totalPrice;
-                            NavigatorState? rootNav;
-                            try {
-                              rootNav = Navigator.of(context, rootNavigator: true);
-                            } catch (_) {
-                              rootNav = Navigator.of(ctx, rootNavigator: true);
-                            }
-                            final safeContext = context.mounted ? context : rootNav.context;
-                            Navigator.of(ctx).pop();
+                            final sheetNav = Navigator.of(ctx, rootNavigator: true);
+                            final targetNav = App.fluxStoreNavigatorKey.currentState ?? sheetNav;
+                            sheetNav.pop();
                             if (first?.product != null) {
-                              Future.microtask(() {
-                                rootNav?.push(
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                targetNav.push(
                                   MaterialPageRoute(
                                     builder: (_) => ZipBizBookingFlowScreen(
                                       product: first!.product!,
@@ -317,10 +320,13 @@ class ZipBizCartManager {
                                   ),
                                 );
                               });
-                            } else if (safeContext.mounted) {
-                              ScaffoldMessenger.of(safeContext).showSnackBar(
-                                const SnackBar(content: Text('Please select a business to finalize booking.')),
-                              );
+                            } else {
+                              final fbCtx = App.fluxStoreNavigatorKey.currentContext;
+                              if (fbCtx != null && fbCtx.mounted) {
+                                ScaffoldMessenger.of(fbCtx).showSnackBar(
+                                  const SnackBar(content: Text('Please select a business to finalize booking.')),
+                                );
+                              }
                             }
                           },
                           child: const Center(

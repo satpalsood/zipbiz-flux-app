@@ -114,12 +114,17 @@ class __AnimatedSplashStateChild extends BaseScreen<_AnimatedSplashChild>
   }
 
   Widget _buildAnimation(Size size) {
-    final isWhiteLogoBrand = widget.imagePath.contains('splash_logo_white');
-    if (isWhiteLogoBrand) {
-      final scaleAnim = Tween<double>(begin: 0.82, end: 1.0).animate(
+    final isZipBizBrand = widget.imagePath.contains('splash_pin_orange') ||
+        widget.imagePath.contains('splash_logo_white');
+    if (isZipBizBrand) {
+      final scaleAnim = Tween<double>(begin: 0.78, end: 1.0).animate(
         CurvedAnimation(parent: _animationController, curve: Curves.easeOutBack),
       );
-      return Center(
+      return Container(
+        width: double.infinity,
+        height: double.infinity,
+        color: const Color(0xFF310E62),
+        alignment: Alignment.center,
         child: FadeTransition(
           opacity: _animation,
           child: ScaleTransition(
@@ -128,32 +133,48 @@ class __AnimatedSplashStateChild extends BaseScreen<_AnimatedSplashChild>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+                  width: 148,
+                  height: 148,
+                  padding: const EdgeInsets.all(22),
                   decoration: BoxDecoration(
-                    shape: BoxShape.rectangle,
-                    borderRadius: BorderRadius.circular(28),
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF42187E),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.14),
+                      width: 1.5,
+                    ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFFFF6B00).withOpacity(0.18),
-                        blurRadius: 48,
-                        spreadRadius: 6,
+                        color: Colors.black.withOpacity(0.24),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
                       ),
                     ],
                   ),
                   child: Image.asset(
                     widget.imagePath,
-                    width: 220,
                     fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'Trusted Local Services',
+                const SizedBox(height: 22),
+                const Text(
+                  'ZipBiz',
                   style: TextStyle(
-                    color: Colors.white.withOpacity(0.82),
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.8,
+                    color: Colors.white,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'TRUSTED LOCAL SERVICES',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.78),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.8,
                   ),
                 ),
               ],
